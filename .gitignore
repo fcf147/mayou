@@ -1,0 +1,8 @@
+node_modules/
+dist/*.exe
+.codebuddy-home/
+*.log
+
+# 本机 CLI 路径配置（不提交）
+.codebuddy-opencode.json
+dist/.codebuddy-opencode.json

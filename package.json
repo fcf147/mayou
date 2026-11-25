@@ -1,0 +1,12 @@
+{
+  "name": "codebuddy-standalone",
+  "version": "0.1.0",
+  "description": "古法编程 IDE + opencode 后端，单一可执行程序",
+  "type": "module",
+  "main": "src/main.js",
+  "private": true,
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

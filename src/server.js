@@ -1,0 +1,307 @@
+/**
+ * 独立版 host：为 IDE 前端提供本地 HTTP API。
+ *
+ * 与 DSH 插件版的区别：不依赖 DSH 的 router/ctx，自己起一个 http server，
+ * 路由约定沿用 /gufa-code/api/<method>，响应 { ok, value } / { ok:false, error }。
+ *
+ * 模块：
+ *   - fs：读目录、读/写文件
+ *   - project：工作区根目录
+ *   - git：状态、diff、提交
+ *   - opencode：info / stream / permission
+ */
+import { createServer } from 'node:http'
+import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve, relative, sep } from 'node:path'
+import { spawn } from 'node:child_process'
+
+/* ── 全局状态 ──────────────────────────────────────────────────────────── */
+
+export function createApp(options = {}) {
+  const state = {
+    root: options.root ?? process.cwd(),
+    approvals: new Map(),
+  }
+
+  const routes = new Map()
+  const streams = new Map()
+
+  const api = {
+    method: (name, fn) => routes.set(name, fn),
+    stream: (name, fn) => streams.set(name, fn),
+    routes,
+    streams,
+    state,
+  }
+
+  return { api, state }
+}
+
+/* ── 安全路径解析 ──────────────────────────────────────────────────────── */
+
+/** 把请求路径限制在工作区根目录内，拒绝 ../ 越界。 */
+function safeJoin(root, target) {
+  const abs = resolve(root, target)
+  const rel = relative(root, abs)
+  if (rel.startsWith('..') || (rel !== '' && rel.split(sep)[0] === '..')) {
+    throw new Error('路径越界：' + target)
+  }
+  return abs
+}
+
+/* ── 路由注册 ──────────────────────────────────────────────────────────── */
+
+export function registerCoreRoutes({ method }, state) {
+  method('project.info', async () => ({
+    root: state.root,
+    name: state.root.split(/[\\/]/).pop() ?? state.root,
+  }))
+
+  method('project.setRoot', async (body) => {
+    const next = typeof body?.root === 'string' ? body.root : ''
+    if (next === '' || !existsSync(next)) throw new Error('目录不存在：' + next)
+    state.root = resolve(next)
+    return { root: state.root }
+  })
+
+  method('fs.readdir', async (body) => {
+    const rel = typeof body?.path === 'string' ? body.path : '.'
+    const abs = safeJoin(state.root, rel)
+    const entries = await readdir(abs, { withFileTypes: true })
+    return entries
+      .filter((e) => e.name !== 'node_modules' && e.name !== '.git')
+      .map((e) => ({ name: e.name, dir: e.isDirectory() }))
+      .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
+  })
+
+  method('fs.readFile', async (body) => {
+    const rel = typeof body?.path === 'string' ? body.path : ''
+    const abs = safeJoin(state.root, rel)
+    const content = await readFile(abs, 'utf-8')
+    return { path: rel, content }
+  })
+
+  method('fs.writeFile', async (body) => {
+    const rel = typeof body?.path === 'string' ? body.path : ''
+    const content = typeof body?.content === 'string' ? body.content : ''
+    const abs = safeJoin(state.root, rel)
+    await mkdir(dirname(abs), { recursive: true })
+    await writeFile(abs, content, 'utf-8')
+    return { path: rel, bytes: Buffer.byteLength(content) }
+  })
+}
+
+/* ── git ───────────────────────────────────────────────────────────────── */
+
+function run(cmd, args, cwd) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(cmd, args, { cwd, windowsHide: true })
+    let out = ''
+    let err = ''
+    child.stdout.on('data', (d) => { out += d })
+    child.stderr.on('data', (d) => { err += d })
+    child.on('error', () => resolvePromise({ code: -1, out: '', err: 'spawn failed' }))
+    child.on('close', (code) => resolvePromise({ code, out, err }))
+  })
+}
+
+export function registerGitRoutes({ method }, state) {
+  method('git.status', async () => {
+    const r = await run('git', ['status', '--porcelain=v1'], state.root)
+    if (r.code !== 0) return { isGit: false, files: [] }
+    const files = r.out.split('\n').filter(Boolean).map((line) => ({
+      status: line.slice(0, 2).trim(),
+      path: line.slice(3),
+    }))
+    return { isGit: true, files }
+  })
+
+  method('git.diff', async (body) => {
+    const p = typeof body?.path === 'string' ? body.path : ''
+    const args = ['diff', '--no-color']
+    if (p !== '') args.push('--', p)
+    const r = await run('git', args, state.root)
+    return { diff: r.out }
+  })
+}
+
+/* ── opencode ──────────────────────────────────────────────────────────── */
+
+export function registerOpencodeRoutes({ method, stream }, state, bridge) {
+  method('opencode.info', async () => {
+    const found = bridge.findOpencodeBin()
+    return { ready: found !== null, bin: found === null ? null : found.bin }
+  })
+
+  method('opencode.permission', async (body) => {
+    const id = Number(body?.requestId)
+    const decision = typeof body?.decision === 'string' ? body.decision : 'reject'
+    const pending = state.approvals.get(id)
+    if (pending === undefined) return { ok: false, error: '审批已超时或不存在' }
+    clearTimeout(pending.timer)
+    state.approvals.delete(id)
+    pending.resolve(decision === 'once' || decision === 'always' ? decision : 'reject')
+    return { ok: true }
+  })
+
+  stream('opencode.stream', async (body, { send, close, signal }) => {
+    const found = bridge.findOpencodeBin()
+    if (found === null) {
+      send({ type: 'error', message: '未找到 opencode CLI', code: 'NO_OPENCODE_BIN' })
+      close()
+      return
+    }
+
+    const messages = Array.isArray(body?.messages) ? body.messages : []
+    const lastUser = [...messages].reverse().find((m) => m?.role === 'user')
+    const prompt = typeof lastUser?.content === 'string' ? lastUser.content : ''
+    if (prompt.trim() === '') {
+      send({ type: 'error', message: '请输入问题。', code: 'EMPTY_PROMPT' })
+      close()
+      return
+    }
+
+    const ctxSel = body?.context ?? {}
+    const prefix = typeof ctxSel.selection === 'string' && ctxSel.selection !== ''
+      ? `参考代码（${ctxSel.selectionPath ?? ''}）：\n${ctxSel.selection}\n\n`
+      : typeof ctxSel.content === 'string' && ctxSel.content !== ''
+        ? `当前文件（${ctxSel.path ?? ''}）：\n${ctxSel.content}\n\n`
+        : ''
+
+    try {
+      await bridge.runOpencodePrompt({
+        bin: found.bin,
+        prefixArgs: found.prefixArgs,
+        cwd: typeof ctxSel.root === 'string' && ctxSel.root !== '' ? ctxSel.root : state.root,
+        prompt: `${prefix}${prompt}`,
+        signal,
+        onFrame: (frame) => send(frame),
+        onPermission: (req) => new Promise((resolveDecision) => {
+          const requestId = req.id
+          const toolCall = req.toolCall ?? {}
+          const diff = Array.isArray(toolCall.content)
+            ? toolCall.content.filter((c) => c?.type === 'diff')
+            : []
+          send({
+            type: 'permission_request',
+            requestId,
+            tool: String(toolCall.name ?? ''),
+            title: String(toolCall.title ?? ''),
+            diff,
+            options: Array.isArray(req.options) ? req.options.map((o) => String(o?.optionId ?? '')) : [],
+          })
+          const timer = setTimeout(() => {
+            if (state.approvals.has(requestId)) {
+              state.approvals.delete(requestId)
+              resolveDecision('reject')
+            }
+          }, 60_000)
+          state.approvals.set(requestId, { resolve: resolveDecision, timer })
+        }),
+      })
+    } catch (error) {
+      send({ type: 'error', message: `opencode 失败：${error?.message ?? error}`, code: 'OPENCODE_ERROR' })
+    } finally {
+      close()
+    }
+  })
+}
+
+/* ── HTTP 服务 ─────────────────────────────────────────────────────────── */
+
+export function startServer({ state, routes, streams, staticDir, port = 0 }) {
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const path = url.pathname
+
+    // CORS：Electron/本地页面同源也允许，方便调试
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('access-control-allow-headers', 'content-type')
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
+
+    // ── API ──
+    if (path.startsWith('/api/')) {
+      const name = path.slice(5)
+      let body = {}
+      if (req.method === 'POST') {
+        let raw = ''
+        for await (const chunk of req) raw += chunk
+        try { body = raw === '' ? {} : JSON.parse(raw) } catch { body = {} }
+      }
+
+      // SSE
+      const streamFn = streams.get(name)
+      if (streamFn !== undefined) {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+        })
+        let closed = false
+        const send = (frame) => {
+          if (closed) return
+          try { res.write(`data: ${JSON.stringify(frame)}\n\n`) } catch { closed = true }
+        }
+        const close = () => {
+          if (closed) return
+          closed = true
+          try { res.end() } catch { /* 忽略 */ }
+        }
+        req.on('close', close)
+        try { await streamFn(body, { send, close, signal: undefined }) }
+        catch { close() }
+        return
+      }
+
+      // 普通方法
+      const fn = routes.get(name)
+      if (fn === undefined) {
+        res.writeHead(404, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: name } }))
+        return
+      }
+      try {
+        const value = await fn(body)
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, value }))
+      } catch (error) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: { code: 'ERROR', message: String(error?.message ?? error) } }))
+      }
+      return
+    }
+
+    // ── 静态文件 ──
+    const rel = path === '/' ? 'index.html' : path.replace(/^\/+/, '')
+    const file = join(staticDir, rel)
+    try {
+      const s = await stat(file)
+      if (!s.isFile()) throw new Error('not file')
+      const data = await readFile(file)
+      const ext = file.split('.').pop()?.toLowerCase()
+      const types = {
+        html: 'text/html; charset=utf-8',
+        js: 'text/javascript; charset=utf-8',
+        css: 'text/css; charset=utf-8',
+        json: 'application/json; charset=utf-8',
+        svg: 'image/svg+xml',
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        woff2: 'font/woff2',
+        ttf: 'font/ttf',
+      }
+      res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream' })
+      res.end(data)
+    } catch {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('404')
+    }
+  })
+
+  return new Promise((resolvePromise) => {
+    server.listen(port, '127.0.0.1', () => {
+      resolvePromise({ server, port: server.address().port })
+    })
+  })
+}
