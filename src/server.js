@@ -317,9 +317,28 @@ export function startServer({ state, routes, streams, staticDir, assets, port = 
     }
   })
 
-  return new Promise((resolvePromise) => {
-    server.listen(port, '127.0.0.1', () => {
-      resolvePromise({ server, port: server.address().port })
-    })
+  return new Promise((resolvePromise, rejectPromise) => {
+    const requested = port
+    let attempts = 0
+    const maxAttempts = 20
+
+    const tryListen = (p) => {
+      const onError = (err) => {
+        // 端口被占用：默认端口自动向上找；显式指定的端口也容错，避免双击就崩。
+        if (err?.code === 'EADDRINUSE' && attempts < maxAttempts) {
+          attempts += 1
+          server.removeListener('error', onError)
+          tryListen(requested === 0 ? 0 : p + 1)
+          return
+        }
+        rejectPromise(err)
+      }
+      server.once('error', onError)
+      server.listen(p, '127.0.0.1', () => {
+        server.removeListener('error', onError)
+        resolvePromise({ server, port: server.address().port })
+      })
+    }
+    tryListen(requested)
   })
 }
