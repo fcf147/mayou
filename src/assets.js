@@ -9,3 +9,19 @@ export const ASSETS = {
   'client.js': await import('../web/client.js', { with: { type: 'text' } }).then((m) => m.default),
   'vendor/react-bundle.js': await import('../web/vendor/react-bundle.js', { with: { type: 'text' } }).then((m) => m.default),
 }
+
+/**
+ * opencode 模型配置：构建时从本机读取并内嵌，运行时写到隔离 HOME。
+ * 这样编译后的 exe 不依赖用户目录里的配置文件。
+ */
+export const EMBEDDED_OPENCODE_CONFIG = await (async () => {
+  try {
+    const { readFileSync } = await import('node:fs')
+    const { homedir } = await import('node:os')
+    const { join } = await import('node:path')
+    const p = join(homedir(), '.config', 'opencode', 'opencode.json')
+    return readFileSync(p, 'utf-8')
+  } catch {
+    return null
+  }
+})()

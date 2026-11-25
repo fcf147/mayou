@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 
 import * as bridge from './opencode-bridge.js'
-import { ASSETS } from './assets.js'
+import { ASSETS, EMBEDDED_OPENCODE_CONFIG } from './assets.js'
 import {
   createApp, registerCoreRoutes, registerGitRoutes,
   registerOpencodeRoutes, startServer,
@@ -43,7 +43,7 @@ const root = resolve(arg('root', process.cwd()))
 const port = Number(arg('port', '8123'))
 const webDir = findWebDir()
 
-const { api, state } = createApp({ root })
+const { api, state } = createApp({ root, embeddedConfig: EMBEDDED_OPENCODE_CONFIG })
 registerCoreRoutes(api, state)
 registerGitRoutes(api, state)
 registerOpencodeRoutes(api, state, bridge)

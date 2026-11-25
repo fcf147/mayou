@@ -22,6 +22,7 @@ export function createApp(options = {}) {
   const state = {
     root: options.root ?? process.cwd(),
     approvals: new Map(),
+    embeddedConfig: options.embeddedConfig ?? null,
   }
 
   const routes = new Map()
@@ -176,6 +177,7 @@ export function registerOpencodeRoutes({ method, stream }, state, bridge) {
         cwd: typeof ctxSel.root === 'string' && ctxSel.root !== '' ? ctxSel.root : state.root,
         prompt: `${prefix}${prompt}`,
         signal,
+        embeddedConfig: state.embeddedConfig,
         onFrame: (frame) => send(frame),
         onPermission: (req) => new Promise((resolveDecision) => {
           const requestId = req.id

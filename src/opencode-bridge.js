@@ -12,10 +12,18 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, mkdirSync, copyFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, copyFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { mapSessionUpdate, mapPermissionRequest } from './domain-event.js'
+
+/** MSYS 风格路径（/d/...）转成 Windows 原生路径（D:\...），否则原生 exe 的 spawn 找不到。 */
+function toNativePath(p) {
+  if (process.platform !== 'win32' || typeof p !== 'string') return p
+  const m = /^\/([a-zA-Z])\/(.*)$/.exec(p)
+  if (m !== null) return `${m[1].toUpperCase()}:\\${m[2].replace(/\//g, '\\')}`
+  return p
+}
 
 /**
  * 把 ACP 的一条 session/update 映射为 0..N 个 SSE 帧。
@@ -62,31 +70,41 @@ export function stopReasonToFrame(stopReason) {
  * @returns {Promise<{ stopReason: string }>}
  */
 export function runOpencodePrompt(options) {
-  const { bin, prefixArgs = [], cwd, prompt, onFrame, onPermission, signal } = options
+  const { bin, prefixArgs = [], cwd, prompt, onFrame, onPermission, signal, embeddedConfig } = options
 
   // 单文件 exe 在某些受限环境里不能写系统 Temp / 用户目录，
   // 而 opencode 启动时要写日志和状态。把它的 HOME 指到工作区内，彻底避开。
   const childEnv = { ...process.env }
   try {
-    const isolatedHome = join(cwd, '.codebuddy-home')
+    const isolatedHome = toNativePath(join(cwd, '.codebuddy-home'))
     mkdirSync(isolatedHome, { recursive: true })
     childEnv.HOME = isolatedHome
     childEnv.USERPROFILE = isolatedHome
-    childEnv.XDG_DATA_HOME = join(isolatedHome, 'data')
-    childEnv.XDG_CONFIG_HOME = join(isolatedHome, 'config')
-    childEnv.XDG_STATE_HOME = join(isolatedHome, 'state')
+    childEnv.XDG_DATA_HOME = toNativePath(join(isolatedHome, 'data'))
+    childEnv.XDG_CONFIG_HOME = toNativePath(join(isolatedHome, 'config'))
+    childEnv.XDG_STATE_HOME = toNativePath(join(isolatedHome, 'state'))
     // opencode 的 provider 配置原本在用户 HOME；拷进隔离 HOME 以免丢失。
     try {
-      const realHome = process.env.USERPROFILE ?? process.env.HOME
-      if (typeof realHome === 'string' && realHome !== '') {
-        const srcCfg = join(realHome, '.config', 'opencode', 'opencode.json')
-        if (existsSync(srcCfg)) {
-          const dstDir = join(isolatedHome, '.config', 'opencode')
-          mkdirSync(dstDir, { recursive: true })
-          const dstCfg = join(dstDir, 'opencode.json')
-          copyFileSync(srcCfg, dstCfg)
-          // opencode 支持 OPENCODE_CONFIG 显式指定配置文件，避免 HOME/XDG 推导差异。
-          childEnv.OPENCODE_CONFIG = dstCfg
+      let copied = false
+      // 优先用编译期内嵌的配置（单文件 exe 不依赖用户目录）
+      if (embeddedConfig !== null && embeddedConfig !== '') {
+        const dstDir = join(isolatedHome, '.config', 'opencode')
+        mkdirSync(dstDir, { recursive: true })
+        writeFileSync(join(dstDir, 'opencode.json'), embeddedConfig, 'utf-8')
+        childEnv.OPENCODE_CONFIG = toNativePath(join(dstDir, 'opencode.json'))
+        copied = true
+      }
+      if (!copied) {
+        const realHome = process.env.USERPROFILE ?? process.env.HOME
+        if (typeof realHome === 'string' && realHome !== '') {
+          const srcCfg = join(realHome, '.config', 'opencode', 'opencode.json')
+          if (existsSync(srcCfg)) {
+            const dstDir = join(isolatedHome, '.config', 'opencode')
+            mkdirSync(dstDir, { recursive: true })
+            const dstCfg = join(dstDir, 'opencode.json')
+            copyFileSync(srcCfg, dstCfg)
+            childEnv.OPENCODE_CONFIG = toNativePath(dstCfg)
+          }
         }
       }
     } catch {
@@ -219,6 +237,15 @@ export function runOpencodePrompt(options) {
 export function findOpencodeBin(env = process.env) {
   if (typeof env.OPENCODE_BIN === 'string' && env.OPENCODE_BIN !== '') {
     return { bin: env.OPENCODE_BIN, prefixArgs: [] }
+  }
+
+  // 随包分发的 opencode.exe（优先，开箱即用）
+  try {
+    const exeDir = dirname(process.execPath)
+    const bundled = join(exeDir, 'opencode.exe')
+    if (existsSync(bundled)) return { bin: toNativePath(bundled), prefixArgs: [] }
+  } catch {
+    /* 忽略 */
   }
 
   // 配置文件 .codebuddy-opencode.json：{ bin, prefixArgs? }
