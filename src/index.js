@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 
 import * as bridge from './opencode-bridge.js'
+import { ASSETS } from './assets.js'
 import {
   createApp, registerCoreRoutes, registerGitRoutes,
   registerOpencodeRoutes, startServer,
@@ -51,7 +52,7 @@ const { port: actual } = await startServer({
   state,
   routes: api.routes,
   streams: api.streams,
-  staticDir: webDir,
+  assets: new Map(Object.entries(ASSETS)),
   port,
 })
 

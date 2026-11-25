@@ -210,7 +210,25 @@ export function registerOpencodeRoutes({ method, stream }, state, bridge) {
 
 /* ── HTTP 服务 ─────────────────────────────────────────────────────────── */
 
-export function startServer({ state, routes, streams, staticDir, port = 0 }) {
+export function startServer({ state, routes, streams, staticDir, assets, port = 0 }) {
+  /** 从内嵌资源读（单一 exe），否则读磁盘。 */
+  const embedded = assets instanceof Map ? assets : null
+  const readAsset = async (rel) => {
+    if (embedded !== null) {
+      const key = rel.replace(/^\/+/, '').replace(/\\/g, '/')
+      if (embedded.has(key)) {
+        const value = embedded.get(key)
+        // 内嵌文本是字符串，转成 Buffer 以保持响应一致。
+        return { data: typeof value === 'string' ? Buffer.from(value) : value, key }
+      }
+      return null
+    }
+    const file = join(staticDir, rel)
+    const s = await stat(file)
+    if (!s.isFile()) return null
+    return { data: await readFile(file), key: file }
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const path = url.pathname
@@ -274,12 +292,10 @@ export function startServer({ state, routes, streams, staticDir, port = 0 }) {
 
     // ── 静态文件 ──
     const rel = path === '/' ? 'index.html' : path.replace(/^\/+/, '')
-    const file = join(staticDir, rel)
     try {
-      const s = await stat(file)
-      if (!s.isFile()) throw new Error('not file')
-      const data = await readFile(file)
-      const ext = file.split('.').pop()?.toLowerCase()
+      const asset = await readAsset(rel)
+      if (asset === null) throw new Error('not found')
+      const ext = asset.key.split('.').pop()?.toLowerCase()
       const types = {
         html: 'text/html; charset=utf-8',
         js: 'text/javascript; charset=utf-8',
@@ -292,7 +308,7 @@ export function startServer({ state, routes, streams, staticDir, port = 0 }) {
         ttf: 'font/ttf',
       }
       res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream' })
-      res.end(data)
+      res.end(asset.data)
     } catch {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
       res.end('404')
