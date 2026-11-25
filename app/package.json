@@ -1,0 +1,40 @@
+{
+  "name": "codebuddy-ide",
+  "productName": "CodeBuddy IDE",
+  "version": "0.1.0",
+  "description": "古法编程 IDE + opencode 后端",
+  "main": "main.cjs",
+  "author": "CodeBuddy",
+  "license": "MIT",
+  "build": {
+    "appId": "com.codebuddy.ide",
+    "productName": "CodeBuddy IDE",
+    "directories": {
+      "output": "../dist-desktop"
+    },
+    "files": [
+      "main.cjs",
+      "helpers.cjs",
+      "web/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist/opencode.exe",
+        "to": "opencode.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "CodeBuddy-IDE-${version}-portable.exe"
+    }
+  }
+}

@@ -6,3 +6,12 @@ dist/*.exe
 # 本机 CLI 路径配置（不提交）
 .codebuddy-opencode.json
 dist/.codebuddy-opencode.json
+
+# 打包产物（大文件，不提交；用 scripts/build-desktop.sh 重建）
+dist-desktop/*.exe
+dist-desktop/win-unpacked/
+dist-desktop/CodeBuddy-win/
+dist-desktop/*.log
+dist-desktop/iexpress.sed
+app/node_modules/
+

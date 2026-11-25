@@ -1,0 +1,31 @@
+{
+  "appId": "com.codebuddy.ide",
+  "productName": "CodeBuddy IDE",
+  "directories": {
+    "output": "../dist-desktop",
+    "app": "."
+  },
+  "files": [
+    "main.cjs",
+    "helpers.cjs",
+    "web/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "../dist/opencode.exe",
+      "to": "opencode.exe"
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "portable": {
+    "artifactName": "CodeBuddy-IDE-${version}-portable.exe"
+  }
+}

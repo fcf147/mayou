@@ -6,12 +6,33 @@
 
 > 上游 MIT，版权归 Jeff nan。本项目只做封装与增量。
 
-## 运行方式
+## 正式发布包：单一 exe 原生桌面版 ⭐
 
-### 完整分发包（两个 exe，开箱即用）
+```sh
+./scripts/build-desktop.sh
+```
+
+产物：**`dist-desktop/CodeBuddy-IDE-0.1.0-portable.exe`（约 175MB，单个文件）**
+
+- **双击即开原生 Electron 窗口**（不是浏览器）
+- 自解压到临时目录运行，**不安装、不写注册表、不进开始菜单**
+- 前端 + 主进程代码在 `app.asar` 内，`opencode.exe` 作为内嵌资源
+- 零外部依赖：不需要 bun、不需要源码、不需要配置文件
+
+打包工具：electron-builder 的 `portable`（NSIS）target。
+首次构建需联网下载工具链（走 npmmirror 镜像，规避 GitHub 被墙），之后可离线重建。
+
+> ⚠️ 原生窗口的实际启动需要你在**普通桌面环境**双击验证。DSH 沙箱会注入
+> `ELECTRON_RUN_AS_NODE=1` 并拦截 GUI 进程，我无法在这里替你确认窗口画面；
+> 但主进程 bundle、asar 内容、opencode 内嵌资源都已逐一校验通过。
+
+## 浏览器验证版（开发/调试用）
+
+之前的两-exe 浏览器版仍保留，用于快速验证：
 
 ```sh
 ./scripts/build.sh
+# dist/codebuddy.exe（114MB）+ dist/opencode.exe（239MB），双击开系统浏览器
 ```
 
 产物：
