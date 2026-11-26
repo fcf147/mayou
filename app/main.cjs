@@ -1,27 +1,76 @@
 /**
  * Electron 主进程（纯 CJS）。
- * electron 与 helpers.cjs 都是普通 require，打包后路径稳定。
+ *
+ * 启动可靠性要点（都踩过坑）：
+ *  - 虚拟显卡/远程桌面下 Electron 常静默闪退 → 必须在 ready 前 disableHardwareAcceleration
+ *  - 双击运行是 GUI 子系统，没有控制台 → 一切错误写入 %LOCALAPPDATA%\CodeBuddy\boot.log
+ *  - 前端放 resources/web（extraResources），不放 asar，避免 fs 路径探测歧义
  */
-const { app, BrowserWindow, dialog } = require('electron')
-const { join, resolve } = require('node:path')
-const { existsSync } = require('node:fs')
-const { bridge, server } = require('./helpers.cjs')
+const path = require('node:path')
+const fs = require('node:fs')
+
+// ---- 最早期的日志设施：任何一步失败都要留痕 ----
+let LOG_FILE = null
+function logLine(msg) {
+  try {
+    if (LOG_FILE === null) {
+      const base = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '.', 'AppData', 'Local')
+      const dir = path.join(base, 'CodeBuddy')
+      fs.mkdirSync(dir, { recursive: true })
+      LOG_FILE = path.join(dir, 'boot.log')
+      try { fs.writeFileSync(LOG_FILE, '') } catch { /* keep appending to old */ }
+    }
+    fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${msg}\n`)
+  } catch { /* 日志本身绝不能再抛 */ }
+}
+
+logLine('=== boot ===')
+logLine('argv=' + JSON.stringify(process.argv))
+logLine('execPath=' + process.execPath)
+logLine('__dirname=' + __dirname)
+logLine('resourcesPath=' + (process.resourcesPath || '(none)'))
+logLine('ELECTRON_RUN_AS_NODE=' + String(process.env.ELECTRON_RUN_AS_NODE))
+
+// ---- 虚拟 GPU 兼容：必须在 ready 之前调用 ----
+const { app, BrowserWindow, dialog, shell } = require('electron')
+try {
+  app.disableHardwareAcceleration()
+  logLine('disableHardwareAcceleration OK')
+} catch (e) { logLine('disableHardwareAcceleration FAILED: ' + e) }
+
+// 追加开关，进一步规避虚拟显卡 / 沙箱问题
+for (const sw of ['disable-gpu', 'disable-gpu-compositing', 'disable-software-rasterizer', 'no-sandbox']) {
+  try { app.commandLine.appendSwitch(sw) } catch { /* ignore */ }
+}
+logLine('commandLine switches appended')
+
+let bridge, server
+try {
+  ({ bridge, server } = require('./helpers.cjs'))
+  logLine('helpers.cjs loaded')
+} catch (e) {
+  logLine('FATAL require helpers.cjs: ' + (e && e.stack ? e.stack : e))
+  throw e
+}
 
 function arg(name, fallback) {
   const i = process.argv.indexOf('--' + name)
   return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback
 }
 
+/** 依次在 resources/、app 目录、上级目录找资源；找不到返回第一个候选并记日志。 */
 function findResource(name) {
   const candidates = [
-    join(process.resourcesPath ?? '', name),
-    join(__dirname, name),
-    join(__dirname, '..', name),
-    join(__dirname, '..', 'web', name),
+    path.join(process.resourcesPath || '', name),
+    path.join(__dirname, name),
+    path.join(__dirname, '..', name),
   ]
   for (const c of candidates) {
-    try { if (existsSync(c)) return c } catch { /* ignore */ }
+    try {
+      if (fs.existsSync(c)) { logLine(`resource ${name} -> ${c}`); return c }
+    } catch { /* ignore */ }
   }
+  logLine(`resource ${name} NOT FOUND, tried: ${candidates.join(' | ')}`)
   return candidates[0]
 }
 
@@ -29,34 +78,99 @@ let win = null
 let serverInfo = null
 
 async function boot() {
+  logLine('boot() begin')
+
   const oc = findResource('opencode.exe')
-  if (existsSync(oc)) process.env.OPENCODE_BIN = oc
+  try { if (fs.existsSync(oc)) process.env.OPENCODE_BIN = oc } catch { /* ignore */ }
 
   const webDir = findResource('web')
-  const { api, state } = server.createApp({ root: resolve(arg('root', app.getPath('documents'))) })
+  logLine('webDir=' + webDir + ' indexExists=' + (() => { try { return fs.existsSync(path.join(webDir, 'index.html')) } catch { return 'err' } })())
+
+  const { api, state } = server.createApp({ root: path.resolve(arg('root', app.getPath('documents'))) })
+  logLine('createApp OK')
   server.registerCoreRoutes(api, state)
   server.registerGitRoutes(api, state)
   server.registerOpencodeRoutes(api, state, bridge)
+  logLine('routes registered')
 
   serverInfo = await server.startServer({
     state, routes: api.routes, streams: api.streams, staticDir: webDir, port: 0,
   })
+  logLine('startServer OK port=' + serverInfo.port)
+
+  // 自检：静态页真的能取到，避免"窗口空白/白屏"变成无信息故障
+  let pageOk = false
+  try {
+    const res = await fetch(`http://127.0.0.1:${serverInfo.port}/`)
+    const body = await res.text()
+    pageOk = res.status === 200 && body.length > 0
+    logLine(`GET / -> ${res.status} len=${body.length} pageOk=${pageOk}`)
+  } catch (e) { logLine('GET / failed: ' + e) }
 
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
     backgroundColor: '#1e1e1e',
     title: '古法编程 · opencode',
+    // 关键：不要用 show:false 等 ready-to-show——该事件在加载失败时永不触发，
+    // 会让窗口一直隐藏，表现为"双击完全没反应"。先显示，再加载。
+    show: true,
     webPreferences: { nodeIntegration: false, contextIsolation: true },
   })
+  logLine('BrowserWindow constructed, visible=' + win.isVisible())
+
+  // 双保险：无论 ready-to-show 是否触发，5 秒后都确保窗口可见
+  const forceShow = setTimeout(() => {
+    try { if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); logLine('forceShow after timeout') } } catch (e) { logLine('forceShow failed ' + e) }
+  }, 5000)
+
+  win.once('ready-to-show', () => {
+    logLine('ready-to-show')
+    clearTimeout(forceShow)
+    try { win.show(); win.focus(); logLine('shown+focused') } catch (e) { logLine('show failed ' + e) }
+  })
+  win.webContents.on('did-finish-load', () => logLine('did-finish-load'))
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => logLine(`did-fail-load ${code} ${desc} ${url}`))
+  win.webContents.on('render-process-gone', (_e, d) => logLine('render-process-gone ' + JSON.stringify(d)))
+  win.webContents.on('console-message', (_e, level, msg) => logLine(`renderer[${level}] ${msg}`))
+  win.on('closed', () => { logLine('window closed'); win = null })
+
+  // 页面取不到时不要死等：给一个可读的内联错误页，而不是空白窗口
+  if (!pageOk) {
+    logLine('page not ok -> loading inline fallback page')
+    const msg = JSON.stringify({ webDir, port: serverInfo.port })
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
+      `<html><body style="font-family:system-ui;background:#1e1e1e;color:#ddd;padding:40px">
+       <h2>前端资源未加载成功</h2>
+       <p>本地服务已启动，但静态目录没能提供页面。</p>
+       <pre style="background:#111;padding:12px;border-radius:6px">${msg}</pre>
+       <p>日志：${LOG_FILE}</p></body></html>`
+    ))
+    logLine('fallback page loaded')
+    return
+  }
+
   await win.loadURL(`http://127.0.0.1:${serverInfo.port}/`)
-  win.on('closed', () => { win = null })
+  logLine('loadURL resolved, visible=' + win.isVisible())
 }
 
-app.whenReady().then(boot).catch((e) => {
-  dialog.showErrorBox('启动失败', String(e && e.stack ? e.stack : e))
+app.whenReady().then(() => {
+  logLine('app ready')
+  return boot()
+}).catch((e) => {
+  const detail = e && e.stack ? e.stack : String(e)
+  logLine('BOOT FAILED: ' + detail)
+  try { dialog.showErrorBox('CodeBuddy 启动失败', detail + '\n\n日志：' + LOG_FILE) } catch { /* ignore */ }
   app.quit()
 })
+
 app.on('window-all-closed', () => {
   try { if (serverInfo && serverInfo.server) serverInfo.server.close() } catch { /* ignore */ }
   app.quit()
+})
+
+process.on('uncaughtException', (e) => {
+  logLine('uncaughtException: ' + (e && e.stack ? e.stack : e))
+})
+process.on('unhandledRejection', (e) => {
+  logLine('unhandledRejection: ' + (e && e.stack ? e.stack : e))
 })

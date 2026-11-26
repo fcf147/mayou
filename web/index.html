@@ -10,6 +10,49 @@
   #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
           color: #888; font: 14px/1.6 system-ui, sans-serif; }
   #boot.hidden { display: none; }
+
+  /* ── 独立宿主主题校准 ──────────────────────────────────────────────
+     client.js 把几乎所有背景色写成 rgba(..., var(--gufa-float-alpha))，
+     该变量默认是「摸鱼模式」的 0.55 —— 结果所有面板 55% 透明，叠在黑底上
+     糊成一片，字几乎看不见（黑字+近黑底）。
+
+     独立版没有 DSH 宿主的主题变量，也不会进摸鱼模式，所以这里把不透明度
+     锁到 1（完全不透明），并把文本/边框变量补齐成一套可读的深色配色。
+     用 !important + 更高特异性，确保压过 client.js 里的 !important。 */
+  html:root {
+    --gufa-float-alpha: 1 !important;
+
+    /* 文本层级：主文本足够亮，次要文本保持可辨（对比度 ≥ 4.5:1） */
+    --gufa-solid-text: #e8e6e0 !important;
+    --gufa-solid-text-dim: #a8adb8 !important;
+
+    /* 背景分级：靠明度差区分层次，而不是靠透明度 */
+    --gufa-solid-bg: #16181d !important;
+    --gufa-solid-layer: #1e2128 !important;
+    --gufa-solid-layer2: #262a33 !important;
+    --gufa-solid-overlay: #2e333d !important;
+    --gufa-solid-sidebar: #14161a !important;
+
+    /* 边框：足够可见，用于分割面板 */
+    --gufa-border: rgba(255, 255, 255, 0.14) !important;
+    --gufa-border-strong: rgba(255, 255, 255, 0.24) !important;
+
+    color-scheme: dark;
+  }
+
+  /* 兜底：把 DSH 别名也补齐，避免官方组件回退成黑色 */
+  html:root {
+    --dsw-alias-bg-base: #16181d !important;
+    --dsw-alias-bg-layer-1: #1e2128 !important;
+    --dsw-alias-bg-layer-2: #262a33 !important;
+    --dsw-alias-bg-overlay: #2e333d !important;
+    --dsw-alias-label-primary: #e8e6e0 !important;
+    --dsw-alias-label-secondary: #a8adb8 !important;
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.14) !important;
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.24) !important;
+  }
+
+  body { background: #16181d !important; color: #e8e6e0 !important; }
 </style>
 </head>
 <body>

@@ -15,3 +15,8 @@ dist-desktop/*.log
 dist-desktop/iexpress.sed
 app/node_modules/
 
+
+# 构建产物（大文件，绝不提交）
+build-out/
+dist-desktop/
+*.exe

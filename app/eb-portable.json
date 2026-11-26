@@ -1,0 +1,17 @@
+{
+  "appId": "com.codebuddy.ide",
+  "productName": "CodeBuddy",
+  "executableName": "CodeBuddy",
+  "electronVersion": "44.7.0",
+  "directories": { "output": "../build-out" },
+  "extraResources": [
+    { "from": "../dist/opencode.exe", "to": "opencode.exe" },
+    { "from": "../web", "to": "web" }
+  ],
+  "asar": false,
+  "win": {
+    "target": [{ "target": "portable", "arch": ["x64"] }],
+    "signAndEditExecutable": false
+  },
+  "portable": { "artifactName": "CodeBuddy-portable.exe" }
+}
