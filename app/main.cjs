@@ -32,7 +32,7 @@ logLine('resourcesPath=' + (process.resourcesPath || '(none)'))
 logLine('ELECTRON_RUN_AS_NODE=' + String(process.env.ELECTRON_RUN_AS_NODE))
 
 // ---- 虚拟 GPU 兼容：必须在 ready 之前调用 ----
-const { app, BrowserWindow, dialog, shell } = require('electron')
+const { app, BrowserWindow, dialog, shell, ipcMain } = require('electron')
 try {
   app.disableHardwareAcceleration()
   logLine('disableHardwareAcceleration OK')
@@ -86,15 +86,63 @@ async function boot() {
   const webDir = findResource('web')
   logLine('webDir=' + webDir + ' indexExists=' + (() => { try { return fs.existsSync(path.join(webDir, 'index.html')) } catch { return 'err' } })())
 
-  const { api, state } = server.createApp({ root: path.resolve(arg('root', app.getPath('documents'))) })
-  logLine('createApp OK')
+  // 恢复上次打开的工作区（用户选过目录后记住，避免每次启动都回到「文档」）
+  const stateDir = path.join(app.getPath('userData'))
+  const lastRootFile = path.join(stateDir, 'last-root.txt')
+  let startRoot = arg('root', null)
+  if (startRoot === null) {
+    try {
+      const saved = fs.readFileSync(lastRootFile, 'utf-8').trim()
+      if (saved !== '' && fs.existsSync(saved)) { startRoot = saved; logLine('restored last root: ' + saved) }
+    } catch { /* 首次运行没有记录 */ }
+  }
+  if (startRoot === null) startRoot = app.getPath('documents')
+
+  const { api, state } = server.createApp({ root: path.resolve(startRoot) })
+  logLine('createApp OK root=' + state.root)
+
+  // 前端每次 project.open 成功后就记下来，供下次启动恢复
+  const origOpen = api.routes.get('project.open')
+  if (typeof origOpen === 'function') {
+    api.routes.set('project.open', async (body) => {
+      const value = await origOpen(body)
+      try {
+        if (value && typeof value.root === 'string' && value.root !== '') {
+          fs.mkdirSync(stateDir, { recursive: true })
+          fs.writeFileSync(lastRootFile, value.root, 'utf-8')
+        }
+      } catch { /* 记不住不影响打开 */ }
+      return value
+    })
+  }
+  logLine('project.open wrapped for last-root persistence')
+
+  // 原生「选择目录」对话框：前端点「选择工作区 / 新建工作区」时通过
+  // preload 暴露的 window.__pickDirectory 调用，经 IPC 回到这里。
+  ipcMain.handle('codebuddy:pickDirectory', async () => {
+    try {
+      const result = await dialog.showOpenDialog(win ?? undefined, {
+        title: '选择工作区目录',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (result.canceled || result.filePaths.length === 0) return null
+      return result.filePaths[0]
+    } catch (e) {
+      logLine('pickDirectory failed: ' + e)
+      return null
+    }
+  })
   server.registerCoreRoutes(api, state)
   server.registerGitRoutes(api, state)
   server.registerOpencodeRoutes(api, state, bridge)
   logLine('routes registered')
 
+  // Monaco / xterm 静态资产（前端硬编码 /gufa-code/asset/... 前缀）
+  const vendorDir = findResource('vendor')
+
   serverInfo = await server.startServer({
-    state, routes: api.routes, streams: api.streams, staticDir: webDir, port: 0,
+    state, routes: api.routes, streams: api.streams,
+    staticDir: webDir, vendorDir, port: 0,
   })
   logLine('startServer OK port=' + serverInfo.port)
 
@@ -114,7 +162,11 @@ async function boot() {
     // 关键：不要用 show:false 等 ready-to-show——该事件在加载失败时永不触发，
     // 会让窗口一直隐藏，表现为"双击完全没反应"。先显示，再加载。
     show: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true },
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
   })
   logLine('BrowserWindow constructed, visible=' + win.isVisible())
 

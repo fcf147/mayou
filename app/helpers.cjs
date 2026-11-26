@@ -370,15 +370,1088 @@ function findOpencodeBin(env = process.env) {
 }
 // src/server.js
 var import_node_http = require("node:http");
+var import_promises3 = require("node:fs/promises");
+var import_node_fs4 = require("node:fs");
+var import_node_path4 = require("node:path");
+
+// src/routes-fs.js
 var import_promises = require("node:fs/promises");
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = require("node:path");
 var import_node_child_process2 = require("node:child_process");
+function toNativePath2(p) {
+  if (typeof p !== "string")
+    return p;
+  if (process.platform === "win32") {
+    const m = /^\/([a-zA-Z])(\/.*)?$/.exec(p);
+    if (m !== null) {
+      const rest = (m[2] ?? "").replace(/\//g, "\\");
+      return `${m[1].toUpperCase()}:${rest === "" ? "\\" : rest}`;
+    }
+  }
+  return p;
+}
+function resolveInside(root, p) {
+  const base = import_node_path2.resolve(root);
+  const raw = typeof p === "string" ? p : "";
+  const abs = import_node_path2.resolve(base, raw);
+  const rel = import_node_path2.relative(base, abs);
+  if (rel.startsWith("..") || rel.split(import_node_path2.sep)[0] === "..") {
+    throw httpError(400, "路径越界：" + raw, "OUTSIDE_ROOT");
+  }
+  return abs;
+}
+function httpError(status, message, code) {
+  const e = new Error(message);
+  e.status = status;
+  e.code = code ?? "ERROR";
+  return e;
+}
+function toRel(root, abs) {
+  const rel = import_node_path2.relative(import_node_path2.resolve(root), abs);
+  return rel.split(import_node_path2.sep).join("/");
+}
+function runCmd(cmd, args, cwd) {
+  return new Promise((done) => {
+    let child;
+    try {
+      child = import_node_child_process2.spawn(cmd, args, { cwd, windowsHide: true });
+    } catch {
+      done({ code: -1, out: "", err: "spawn failed" });
+      return;
+    }
+    let out = "";
+    let err = "";
+    child.stdout?.on("data", (d) => {
+      out += d;
+    });
+    child.stderr?.on("data", (d) => {
+      err += d;
+    });
+    child.on("error", () => done({ code: -1, out: "", err: "spawn failed" }));
+    child.on("close", (code) => done({ code, out, err }));
+  });
+}
+var BINARY_EXT = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".ico",
+  ".bmp",
+  ".pdf",
+  ".zip",
+  ".gz",
+  ".7z",
+  ".rar",
+  ".exe",
+  ".dll",
+  ".so",
+  ".dylib",
+  ".node",
+  ".wasm",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".eot",
+  ".mp3",
+  ".mp4",
+  ".avi",
+  ".mov",
+  ".mkv",
+  ".wav",
+  ".flac",
+  ".class",
+  ".jar",
+  ".pyc"
+]);
+var LANG_BY_EXT = {
+  ".js": "javascript",
+  ".jsx": "javascript",
+  ".mjs": "javascript",
+  ".cjs": "javascript",
+  ".ts": "typescript",
+  ".tsx": "typescript",
+  ".mts": "typescript",
+  ".cts": "typescript",
+  ".json": "json",
+  ".jsonc": "json",
+  ".html": "html",
+  ".htm": "html",
+  ".css": "css",
+  ".scss": "scss",
+  ".less": "less",
+  ".md": "markdown",
+  ".markdown": "markdown",
+  ".py": "python",
+  ".rb": "ruby",
+  ".go": "go",
+  ".rs": "rust",
+  ".java": "java",
+  ".c": "c",
+  ".h": "c",
+  ".cpp": "cpp",
+  ".cc": "cpp",
+  ".hpp": "cpp",
+  ".cs": "csharp",
+  ".sh": "shell",
+  ".bash": "shell",
+  ".zsh": "shell",
+  ".ps1": "powershell",
+  ".yml": "yaml",
+  ".yaml": "yaml",
+  ".toml": "ini",
+  ".ini": "ini",
+  ".xml": "xml",
+  ".sql": "sql",
+  ".php": "php",
+  ".swift": "swift",
+  ".kt": "kotlin",
+  ".lua": "lua",
+  ".vue": "html",
+  ".svelte": "html",
+  ".dockerfile": "dockerfile"
+};
+function langOf(p) {
+  const ext = import_node_path2.extname(p).toLowerCase();
+  return LANG_BY_EXT[ext] ?? "plaintext";
+}
+function registerFsRoutes({ method }, state) {
+  method("fs.list", async (body) => {
+    const root = state.root;
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const abs = resolveInside(root, rel);
+    let items;
+    try {
+      items = await import_promises.readdir(abs, { withFileTypes: true });
+    } catch (e) {
+      throw httpError(404, "无法读取目录：" + rel + " (" + e.code + ")", e.code ?? "ENOENT");
+    }
+    const entries = items.map((e) => {
+      const childRel = rel === "" ? e.name : `${rel}/${e.name}`;
+      return {
+        name: e.name,
+        path: childRel,
+        kind: e.isDirectory() ? "dir" : "file"
+      };
+    });
+    entries.sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1);
+    return { entries };
+  });
+  method("fs.read", async (body) => {
+    const root = state.root;
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const abs = resolveInside(root, rel);
+    let st;
+    try {
+      st = await import_promises.stat(abs);
+    } catch {
+      throw httpError(404, "文件不存在：" + rel, "ENOENT");
+    }
+    if (st.isDirectory())
+      throw httpError(400, "这是一个目录：" + rel, "EISDIR");
+    const ext = import_node_path2.extname(rel).toLowerCase();
+    if (BINARY_EXT.has(ext)) {
+      return { path: rel, content: "", language: "plaintext", revision: String(st.mtimeMs), binary: true };
+    }
+    if (st.size > 8 * 1024 * 1024) {
+      return { path: rel, content: "", language: "plaintext", revision: String(st.mtimeMs), tooLarge: true };
+    }
+    const content = await import_promises.readFile(abs, "utf-8");
+    return { path: rel, content, language: langOf(rel), revision: String(st.mtimeMs) };
+  });
+  method("fs.write", async (body) => {
+    const root = state.root;
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const content = typeof body?.content === "string" ? body.content : "";
+    const abs = resolveInside(root, rel);
+    const expected = body?.expectedRevision;
+    if (expected !== undefined && expected !== null && expected !== "") {
+      let cur = null;
+      try {
+        cur = String((await import_promises.stat(abs)).mtimeMs);
+      } catch {
+        cur = null;
+      }
+      if (cur !== null && cur !== String(expected)) {
+        throw httpError(409, "文件已被外部修改，请重新加载后再保存", "revision-conflict");
+      }
+    }
+    await import_promises.mkdir(import_node_path2.dirname(abs), { recursive: true });
+    await import_promises.writeFile(abs, content, "utf-8");
+    const st = await import_promises.stat(abs);
+    return { path: rel, revision: String(st.mtimeMs), size: st.size, bytes: Buffer.byteLength(content) };
+  });
+  method("fs.stat", async (body) => {
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const abs = resolveInside(state.root, rel);
+    try {
+      const st = await import_promises.stat(abs);
+      return { exists: true, kind: st.isDirectory() ? "dir" : "file", size: st.size, mtime: st.mtimeMs };
+    } catch {
+      return { exists: false, kind: null, size: 0, mtime: 0 };
+    }
+  });
+  method("fs.create", async (body) => {
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const kind = body?.kind === "dir" ? "dir" : "file";
+    const abs = resolveInside(state.root, rel);
+    if (import_node_fs2.existsSync(abs))
+      throw httpError(409, "已存在：" + rel, "EEXIST");
+    if (kind === "dir")
+      await import_promises.mkdir(abs, { recursive: true });
+    else {
+      await import_promises.mkdir(import_node_path2.dirname(abs), { recursive: true });
+      await import_promises.writeFile(abs, "", "utf-8");
+    }
+    return { path: rel, kind };
+  });
+  method("fs.delete", async (body) => {
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const abs = resolveInside(state.root, rel);
+    if (rel === "")
+      throw httpError(400, "不能删除工作区根目录", "EROOT");
+    if (!import_node_fs2.existsSync(abs))
+      throw httpError(404, "不存在：" + rel, "ENOENT");
+    await import_promises.rm(abs, { recursive: true, force: true });
+    return { path: rel, deleted: true };
+  });
+  method("fs.rename", async (body) => {
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const nextRel = typeof body?.nextPath === "string" ? body.nextPath : "";
+    const abs = resolveInside(state.root, rel);
+    const nextAbs = resolveInside(state.root, nextRel);
+    if (!import_node_fs2.existsSync(abs))
+      throw httpError(404, "不存在：" + rel, "ENOENT");
+    if (import_node_fs2.existsSync(nextAbs))
+      throw httpError(409, "目标已存在：" + nextRel, "EEXIST");
+    await import_promises.mkdir(import_node_path2.dirname(nextAbs), { recursive: true });
+    await import_promises.rename(abs, nextAbs);
+    return { path: rel, nextPath: nextRel };
+  });
+  method("fs.copy", async (body) => {
+    const root = state.root;
+    const from = Array.isArray(body?.from) ? body.from : [];
+    const to = typeof body?.to === "string" ? body.to : "";
+    const copied = [];
+    for (const src of from) {
+      const srcAbs = resolveInside(root, src);
+      if (!import_node_fs2.existsSync(srcAbs))
+        continue;
+      const dstRel = to === "" ? import_node_path2.basename(src) : `${to}/${import_node_path2.basename(src)}`;
+      let dstAbs = resolveInside(root, dstRel);
+      if (import_node_fs2.existsSync(dstAbs)) {
+        const ext = import_node_path2.extname(src);
+        const stem = import_node_path2.basename(src, ext);
+        let n = 1;
+        while (import_node_fs2.existsSync(dstAbs)) {
+          const cand = to === "" ? `${stem} copy${n === 1 ? "" : " " + n}${ext}` : `${to}/${stem} copy${n === 1 ? "" : " " + n}${ext}`;
+          dstAbs = resolveInside(root, cand);
+          n += 1;
+        }
+      }
+      await import_promises.mkdir(import_node_path2.dirname(dstAbs), { recursive: true });
+      await import_promises.cp(srcAbs, dstAbs, { recursive: true });
+      copied.push(toRel(root, dstAbs));
+    }
+    return { copied };
+  });
+  method("fs.pasteClipboard", async () => {
+    const e = httpError(400, "系统剪贴板里没有可粘贴的文件", "clipboard-empty");
+    e.code = "clipboard-empty";
+    throw e;
+  });
+  method("fs.trash", async (body) => {
+    const root = state.root;
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const abs = resolveInside(root, rel);
+    if (!import_node_fs2.existsSync(abs))
+      throw httpError(404, "不存在：" + rel, "ENOENT");
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const trashDir = import_node_path2.join(root, ".gufa-trash");
+    await import_promises.mkdir(trashDir, { recursive: true });
+    const dst = import_node_path2.join(trashDir, id);
+    await import_promises.rename(abs, dst);
+    state.trash.set(id, { from: abs, at: Date.now() });
+    return { id, path: rel };
+  });
+  method("fs.untrash", async (body) => {
+    const root = state.root;
+    const id = typeof body?.id === "string" ? body.id : "";
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const src = import_node_path2.join(root, ".gufa-trash", id);
+    if (!import_node_fs2.existsSync(src))
+      throw httpError(404, "回收站里没有这一项", "ENOENT");
+    const dst = resolveInside(root, rel);
+    await import_promises.mkdir(import_node_path2.dirname(dst), { recursive: true });
+    await import_promises.rename(src, dst);
+    state.trash.delete(id);
+    return { id, path: rel };
+  });
+  method("fs.reveal", async (body) => {
+    const rel = typeof body?.path === "string" ? body.path : "";
+    const abs = resolveInside(state.root, rel);
+    if (!import_node_fs2.existsSync(abs))
+      throw httpError(404, "不存在：" + rel, "ENOENT");
+    const st = import_node_fs2.statSync(abs);
+    if (process.platform === "win32") {
+      if (st.isDirectory())
+        await runCmd("explorer.exe", [abs], state.root);
+      else
+        await runCmd("explorer.exe", ["/select,", abs], state.root);
+    } else if (process.platform === "darwin") {
+      await runCmd("open", ["-R", abs], state.root);
+    } else {
+      await runCmd("xdg-open", [st.isDirectory() ? abs : import_node_path2.dirname(abs)], state.root);
+    }
+    return { ok: true };
+  });
+  method("fs.mtimes", async (body) => {
+    const root = state.root;
+    const paths = Array.isArray(body?.paths) ? body.paths : [];
+    const files = {};
+    for (const p of paths) {
+      try {
+        const st = await import_promises.stat(resolveInside(root, p));
+        files[p] = { mtime: st.mtimeMs, size: st.size };
+      } catch {
+        files[p] = { mtime: 0, size: 0, missing: true };
+      }
+    }
+    return { files };
+  });
+  method("fs.search", async (body) => {
+    const root = state.root;
+    const query = typeof body?.query === "string" ? body.query : "";
+    if (query === "")
+      return { results: [], truncated: false, total: 0 };
+    return searchFiles(root, query, body?.options ?? {});
+  });
+  method("fs.replace", async (body) => {
+    const root = state.root;
+    const query = String(body?.query ?? "");
+    const replacement = String(body?.replacement ?? "");
+    const opts = body?.options ?? {};
+    const useRegex = opts.regex === true;
+    const caseSensitive = opts.caseSensitive === true;
+    if (query === "")
+      throw httpError(400, "缺少 query", "BAD_INPUT");
+    let re;
+    try {
+      re = useRegex ? new RegExp(query, "g" + (caseSensitive ? "" : "i")) : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g" + (caseSensitive ? "" : "i"));
+    } catch {
+      throw httpError(400, "正则表达式无效", "BAD_REGEX");
+    }
+    const only = Array.isArray(body?.files) ? new Set(body.files.map((f) => typeof f === "string" ? f : f?.path)) : null;
+    let targetFiles;
+    if (only !== null) {
+      targetFiles = [...only].filter(Boolean);
+    } else {
+      const found = await searchFiles(root, query, opts);
+      targetFiles = found.results.map((r) => r.path);
+    }
+    const replacedFiles = [];
+    for (const rel of targetFiles) {
+      const abs = resolveInside(root, rel);
+      let text;
+      try {
+        text = await import_promises.readFile(abs, "utf-8");
+      } catch {
+        continue;
+      }
+      re.lastIndex = 0;
+      if (!re.test(text))
+        continue;
+      re.lastIndex = 0;
+      const next = text.replace(re, replacement);
+      await import_promises.writeFile(abs, next, "utf-8");
+      replacedFiles.push(rel);
+    }
+    return { replacedFiles };
+  });
+}
+async function searchFiles(root, query, opts = {}) {
+  const maxFiles = Number(opts.maxFiles ?? 200);
+  const maxMatches = Number(opts.maxMatches ?? 500);
+  const caseSensitive = opts.caseSensitive === true;
+  const useRegex = opts.regex === true;
+  let test;
+  try {
+    test = useRegex ? new RegExp(query, caseSensitive ? "" : "i") : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseSensitive ? "" : "i");
+  } catch {
+    throw httpError(400, "正则表达式无效", "BAD_REGEX");
+  }
+  const include = String(opts.include ?? "").trim();
+  const exclude = String(opts.exclude ?? "").trim();
+  const results = [];
+  let total = 0;
+  let truncated = false;
+  const walk = async (dirRel, depth) => {
+    if (truncated || depth > 12 || results.length >= maxFiles)
+      return;
+    let items;
+    try {
+      items = await import_promises.readdir(resolveInside(root, dirRel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const it of items) {
+      if (truncated)
+        return;
+      const name = it.name;
+      if (name === "node_modules" || name === ".git" || name === ".gufa-trash" || name === ".codebuddy-home")
+        continue;
+      const childRel = dirRel === "" ? name : `${dirRel}/${name}`;
+      if (exclude !== "" && new RegExp(globToRegex(exclude)).test(childRel))
+        continue;
+      if (it.isDirectory()) {
+        await walk(childRel, depth + 1);
+        continue;
+      }
+      if (BINARY_EXT.has(import_node_path2.extname(name).toLowerCase()))
+        continue;
+      if (include !== "" && !new RegExp(globToRegex(include)).test(childRel))
+        continue;
+      if (results.length >= maxFiles) {
+        truncated = true;
+        return;
+      }
+      let text;
+      try {
+        const abs = resolveInside(root, childRel);
+        const st = await import_promises.stat(abs);
+        if (st.size > 1024 * 1024)
+          continue;
+        text = await import_promises.readFile(abs, "utf-8");
+      } catch {
+        continue;
+      }
+      const lines = text.split(/\r?\n/);
+      const matches = [];
+      for (let i = 0;i < lines.length; i += 1) {
+        if (!test.test(lines[i]))
+          continue;
+        matches.push({ line: i + 1, text: lines[i].slice(0, 400) });
+        total += 1;
+        if (total >= maxMatches) {
+          truncated = true;
+          break;
+        }
+      }
+      if (matches.length > 0)
+        results.push({ path: childRel, matches });
+      if (truncated)
+        return;
+    }
+  };
+  await walk("", 0);
+  return { results, truncated, total };
+}
+function globToRegex(glob) {
+  let out = "";
+  for (let i = 0;i < glob.length; i += 1) {
+    const c = glob[i];
+    if (c === "*") {
+      if (glob[i + 1] === "*") {
+        out += ".*";
+        i += 1;
+      } else
+        out += "[^/]*";
+    } else if (c === "?")
+      out += "[^/]";
+    else if ("\\^$.|+()[]{}".includes(c))
+      out += "\\" + c;
+    else
+      out += c;
+  }
+  return out;
+}
+
+// src/routes-rest.js
+var import_promises2 = require("node:fs/promises");
+var import_node_fs3 = require("node:fs");
+var import_node_path3 = require("node:path");
+var import_node_child_process3 = require("node:child_process");
+var import_node_os = require("node:os");
+function registerChatRoutes(api, state, bridge) {
+  const { method, stream } = api;
+  method("chat.info", async () => {
+    const found = bridge.findOpencodeBin();
+    return {
+      provider: "opencode",
+      model: "kilo-auto/free",
+      ready: found !== null,
+      bin: found === null ? null : found.bin
+    };
+  });
+  stream("chat.stream", async (body, { send, close }) => {
+    const found = bridge.findOpencodeBin();
+    if (found === null) {
+      send({ type: "error", message: "未找到 opencode CLI", code: "NO_OPENCODE_BIN" });
+      close();
+      return;
+    }
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    const lastUser = [...messages].reverse().find((m) => m?.role === "user");
+    const prompt = typeof lastUser?.content === "string" ? lastUser.content : "";
+    if (prompt.trim() === "") {
+      send({ type: "error", message: "请输入问题。", code: "EMPTY_PROMPT" });
+      close();
+      return;
+    }
+    const ctxSel = body?.context ?? {};
+    const prefix = typeof ctxSel.selection === "string" && ctxSel.selection !== "" ? `参考代码（${ctxSel.selectionPath ?? ""}）：
+${ctxSel.selection}
+
+` : typeof ctxSel.content === "string" && ctxSel.content !== "" ? `当前文件（${ctxSel.path ?? ""}）：
+${ctxSel.content}
+
+` : "";
+    try {
+      await bridge.runOpencodePrompt({
+        bin: found.bin,
+        prefixArgs: found.prefixArgs ?? [],
+        cwd: state.root,
+        prompt: prefix + prompt,
+        embeddedConfig: state.embeddedConfig,
+        onFrame: (frame) => {
+          if (frame.type === "thinking")
+            send({ type: "thinking" });
+          else if (frame.type === "delta")
+            send({ type: "delta", text: frame.text });
+          else if (frame.type === "error")
+            send({ type: "error", message: frame.message });
+        },
+        onPermission: () => "reject"
+      });
+      send({ type: "done" });
+    } catch (error) {
+      send({ type: "error", message: String(error?.message ?? error), code: "CHAT_FAIL" });
+    }
+    close();
+  });
+}
+function httpError2(status, message, code) {
+  const e = new Error(message);
+  e.status = status;
+  e.code = code ?? "ERROR";
+  return e;
+}
+function runCmd2(cmd, args, cwd) {
+  return new Promise((done) => {
+    let child;
+    try {
+      child = import_node_child_process3.spawn(cmd, args, { cwd, windowsHide: true });
+    } catch {
+      done({ code: -1, out: "", err: "spawn failed" });
+      return;
+    }
+    let out = "";
+    let err = "";
+    child.stdout?.on("data", (d) => {
+      out += d;
+    });
+    child.stderr?.on("data", (d) => {
+      err += d;
+    });
+    child.on("error", () => done({ code: -1, out: "", err: "spawn failed" }));
+    child.on("close", (code) => done({ code, out, err }));
+  });
+}
+var toPosix = (p) => p.split(import_node_path3.sep).join("/");
+function registerProjectRoutes({ method }, state) {
+  method("project.open", async (body) => {
+    const p = typeof body?.path === "string" ? body.path : "";
+    if (p === "")
+      throw httpError2(400, "缺少 path", "BAD_INPUT");
+    const abs = import_node_path3.resolve(toNativePath2(p));
+    if (!import_node_fs3.existsSync(abs))
+      throw httpError2(404, "目录不存在：" + p, "ENOENT");
+    const st = await import_promises2.stat(abs);
+    if (!st.isDirectory())
+      throw httpError2(400, "不是目录：" + p, "ENOTDIR");
+    state.root = abs;
+    const recents = (state.recentRoots ?? []).filter((x) => import_node_path3.resolve(x) !== abs);
+    recents.unshift(abs);
+    state.recentRoots = recents.slice(0, 12);
+    const probe = await runCmd2("git", ["rev-parse", "--is-inside-work-tree"], abs);
+    const isGit = probe.code === 0 && probe.out.trim() === "true";
+    return { root: toPosix(abs), name: import_node_path3.basename(abs), isGit };
+  });
+  method("project.create", async (body) => {
+    const parent = typeof body?.parent === "string" ? body.parent : "";
+    const name = typeof body?.name === "string" ? body.name : "";
+    if (parent === "" || name === "")
+      throw httpError2(400, "缺少 parent 或 name", "BAD_INPUT");
+    if (/[\\/:*?"<>|]/.test(name))
+      throw httpError2(400, '名称不能包含 \\ / : * ? " < > |', "BAD_NAME");
+    const abs = import_node_path3.resolve(parent, name);
+    if (import_node_fs3.existsSync(abs))
+      throw httpError2(409, "已存在：" + abs, "EEXIST");
+    await import_promises2.mkdir(abs, { recursive: true });
+    state.root = abs;
+    const probe = await runCmd2("git", ["rev-parse", "--is-inside-work-tree"], abs);
+    const isGit = probe.code === 0 && probe.out.trim() === "true";
+    return { root: toPosix(abs), name, isGit };
+  });
+  method("workspaces.list", async () => {
+    const list = [];
+    const seen = new Set;
+    const push = (p, id, name) => {
+      if (typeof p !== "string" || p === "")
+        return;
+      let abs;
+      try {
+        abs = import_node_path3.resolve(p);
+      } catch {
+        return;
+      }
+      const key = process.platform === "win32" ? abs.toLowerCase() : abs;
+      if (seen.has(key))
+        return;
+      try {
+        if (!import_node_fs3.existsSync(abs) || !import_node_fs3.statSync(abs).isDirectory())
+          return;
+      } catch {
+        return;
+      }
+      seen.add(key);
+      list.push({
+        id,
+        name: name ?? import_node_path3.basename(abs),
+        path: toPosix(abs),
+        current: abs === import_node_path3.resolve(state.root)
+      });
+    };
+    push(state.root, "current");
+    for (const p of state.recentRoots ?? [])
+      push(p, `recent:${p}`);
+    const home = import_node_os.homedir();
+    for (const d of [
+      import_node_path3.join(home, "Desktop"),
+      import_node_path3.join(home, "Documents"),
+      import_node_path3.join(home, "Projects"),
+      import_node_path3.join(home, "projects"),
+      import_node_path3.join(home, "code"),
+      import_node_path3.join(home, "Code"),
+      import_node_path3.join(home, "workspace"),
+      import_node_path3.join(home, "src"),
+      import_node_path3.join(home, "Desktop", "projects")
+    ])
+      push(d, `common:${d}`);
+    return { workspaces: list };
+  });
+  method("workspaces.sessions", async () => ({ sessions: [] }));
+}
+function registerGitRoutes2({ method }, state) {
+  const root = () => state.root;
+  const git = (args, cwd) => runCmd2("git", args, cwd ?? root());
+  const ensureRepo = async (cwd) => {
+    const r = await git(["rev-parse", "--is-inside-work-tree"], cwd);
+    return r.code === 0 && r.out.trim() === "true";
+  };
+  method("git.repos", async (body) => {
+    const base = typeof body?.root === "string" ? import_node_path3.resolve(body.root) : root();
+    const r = await git(["rev-parse", "--is-inside-work-tree"], base);
+    if (r.code !== 0)
+      return { repos: [] };
+    return { repos: [{ path: "", name: import_node_path3.basename(base), current: true }] };
+  });
+  method("git.status", async (body) => {
+    const base = typeof body?.root === "string" ? import_node_path3.resolve(toNativePath2(body.root)) : root();
+    if (!await ensureRepo(base)) {
+      return { isGit: false, changes: [], files: [], branch: null, ahead: 0, behind: 0 };
+    }
+    const [st, br, ab] = await Promise.all([
+      git(["status", "--porcelain=v1", "-z"], base),
+      git(["rev-parse", "--abbrev-ref", "HEAD"], base),
+      git(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"], base)
+    ]);
+    if (st.code !== 0)
+      return { isGit: false, changes: [], files: [], branch: null, ahead: 0, behind: 0 };
+    const changes = [];
+    for (const chunk of st.out.split("\x00")) {
+      if (chunk === "")
+        continue;
+      const x = chunk[0];
+      const y = chunk[1];
+      const p = chunk.slice(3);
+      if (p === "")
+        continue;
+      changes.push({
+        path: p,
+        status: x.trim() + y.trim() || "??",
+        staged: x !== " " && x !== "?" && x !== "",
+        unstaged: y !== " " && y !== "",
+        index: x,
+        worktree: y
+      });
+    }
+    let ahead = 0;
+    let behind = 0;
+    if (ab.code === 0) {
+      const parts = ab.out.trim().split(/\s+/);
+      behind = Number(parts[0] ?? 0) || 0;
+      ahead = Number(parts[1] ?? 0) || 0;
+    }
+    const branch = br.code === 0 ? br.out.trim() : null;
+    return { isGit: true, changes, files: changes, branch, ahead, behind };
+  });
+  method("git.diff", async (body) => {
+    const p = typeof body?.path === "string" ? body.path : "";
+    const staged = body?.staged === true;
+    const args = ["diff", "--no-color"];
+    if (staged)
+      args.push("--cached");
+    if (p !== "")
+      args.push("--", p);
+    const r = await git(args);
+    return { diff: r.out };
+  });
+  method("git.stage", async (body) => {
+    const paths = Array.isArray(body?.paths) ? body.paths : [];
+    if (paths.length === 0)
+      return { ok: true, staged: [] };
+    const r = await git(["add", "--", ...paths]);
+    if (r.code !== 0)
+      throw httpError2(500, r.err || "git add 失败", "GIT_FAIL");
+    return { ok: true, staged: paths };
+  });
+  method("git.unstage", async (body) => {
+    const paths = Array.isArray(body?.paths) ? body.paths : [];
+    if (paths.length === 0)
+      return { ok: true, unstaged: [] };
+    const r = await git(["reset", "HEAD", "--", ...paths]);
+    if (r.code !== 0) {
+      const r2 = await git(["rm", "--cached", "-r", "--", ...paths]);
+      if (r2.code !== 0)
+        throw httpError2(500, r2.err || "git unstage 失败", "GIT_FAIL");
+    }
+    return { ok: true, unstaged: paths };
+  });
+  method("git.commit", async (body) => {
+    const message = typeof body?.message === "string" ? body.message : "";
+    if (message.trim() === "")
+      throw httpError2(400, "提交信息不能为空", "EMPTY_MESSAGE");
+    const r = await git(["commit", "-m", message]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
+    return { ok: true, output: r.out.trim() };
+  });
+  method("git.commitFiles", async (body) => {
+    const message = typeof body?.message === "string" ? body.message : "";
+    const paths = Array.isArray(body?.paths) ? body.paths : [];
+    if (message.trim() === "")
+      throw httpError2(400, "提交信息不能为空", "EMPTY_MESSAGE");
+    if (paths.length > 0) {
+      const add = await git(["add", "--", ...paths]);
+      if (add.code !== 0)
+        throw httpError2(500, add.err || "git add 失败", "GIT_FAIL");
+    }
+    const r = await git(["commit", "-m", message, "--", ...paths]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
+    return { ok: true, output: r.out.trim() };
+  });
+  method("git.discard", async (body) => {
+    const paths = Array.isArray(body?.paths) ? body.paths : typeof body?.path === "string" ? [body.path] : [];
+    if (paths.length === 0)
+      return { ok: true };
+    const tracked = await git(["ls-files", "--", ...paths]);
+    const trackedSet = new Set(tracked.out.split(`
+`).map((s) => s.trim()).filter(Boolean));
+    const tk = paths.filter((p) => trackedSet.has(p));
+    const un = paths.filter((p) => !trackedSet.has(p));
+    if (tk.length > 0) {
+      const r = await git(["checkout", "HEAD", "--", ...tk]);
+      if (r.code !== 0)
+        throw httpError2(500, r.err || "git checkout 失败", "GIT_FAIL");
+    }
+    for (const p of un) {
+      try {
+        await import_promises2.rm(import_node_path3.resolve(root(), p), { recursive: true, force: true });
+      } catch {}
+    }
+    return { ok: true };
+  });
+  method("git.discardAll", async () => {
+    await git(["checkout", "--", "."]);
+    const r = await git(["clean", "-fd"]);
+    if (r.code !== 0)
+      throw httpError2(500, r.err || "git clean 失败", "GIT_FAIL");
+    return { ok: true };
+  });
+  method("git.branches", async () => {
+    const r = await git(["branch", "--format=%(refname:short)%09%(HEAD)"]);
+    if (r.code !== 0)
+      return { branches: [], current: null };
+    const branches = r.out.split(`
+`).filter(Boolean).map((line) => {
+      const [name, head] = line.split("\t");
+      return { name, current: (head ?? "").trim() === "*" };
+    });
+    return { branches, current: branches.find((b) => b.current)?.name ?? null };
+  });
+  method("git.checkout", async (body) => {
+    const name = typeof body?.branch === "string" ? body.branch : "";
+    if (name === "")
+      throw httpError2(400, "缺少 branch", "BAD_INPUT");
+    const r = await git(["checkout", name]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+    return { ok: true };
+  });
+  method("git.createBranch", async (body) => {
+    const name = typeof body?.name === "string" ? body.name : "";
+    if (name === "")
+      throw httpError2(400, "缺少 name", "BAD_INPUT");
+    const r = await git(["checkout", "-b", name]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+    return { ok: true };
+  });
+  method("git.show", async (body) => {
+    const p = typeof body?.path === "string" ? body.path : "";
+    const ref = typeof body?.ref === "string" && body.ref !== "" ? body.ref : "HEAD";
+    if (p === "")
+      throw httpError2(400, "缺少 path", "BAD_INPUT");
+    const r = await git(["show", `${ref}:${p}`]);
+    if (r.code !== 0)
+      throw httpError2(404, (r.err || "取不到该版本").trim(), "GIT_SHOW_FAIL");
+    return { content: r.out };
+  });
+  method("git.fileVersion", async (body) => {
+    const p = typeof body?.path === "string" ? body.path : "";
+    if (p === "")
+      throw httpError2(400, "缺少 path", "BAD_INPUT");
+    const r = await git(["log", "--format=%H%x09%at%x09%s", "-n", "30", "--", p]);
+    if (r.code !== 0)
+      return { versions: [] };
+    const versions = r.out.split(`
+`).filter(Boolean).map((line) => {
+      const [hash, at, subject] = line.split("\t");
+      return { hash, time: Number(at) * 1000, message: subject ?? "" };
+    });
+    return { versions };
+  });
+  method("git.graph", async (body) => {
+    const max = Number(body?.max ?? 100);
+    const r = await git(["log", `-n${max}`, "--format=%H%x09%P%x09%an%x09%at%x09%s%x09%D"]);
+    if (r.code !== 0)
+      return { commits: [] };
+    const commits = r.out.split(`
+`).filter(Boolean).map((line) => {
+      const [hash, parents, author, at, subject, refs] = line.split("\t");
+      return {
+        hash,
+        parents: (parents ?? "").split(" ").filter(Boolean),
+        author,
+        time: Number(at) * 1000,
+        message: subject ?? "",
+        refs: (refs ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+      };
+    });
+    return { commits };
+  });
+  method("git.fetch", async () => {
+    const r = await git(["fetch", "--all", "--prune"]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+    return { ok: true, output: (r.out + r.err).trim() };
+  });
+  method("git.pull", async () => {
+    const r = await git(["pull", "--ff-only"]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+    return { ok: true, output: (r.out + r.err).trim() };
+  });
+  method("git.push", async () => {
+    const r = await git(["push"]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+    return { ok: true, output: (r.out + r.err).trim() };
+  });
+  method("git.undoLastCommit", async () => {
+    const r = await git(["reset", "--soft", "HEAD~1"]);
+    if (r.code !== 0)
+      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+    return { ok: true };
+  });
+}
+function registerTerminalRoutes({ method }, state) {
+  const sessions = state.terminals;
+  method("terminal.list", async () => ({
+    terminals: [...sessions.entries()].map(([id, t]) => ({ id, root: t.root }))
+  }));
+  method("terminal.create", async (body) => {
+    const base = typeof body?.root === "string" ? import_node_path3.resolve(body.root) : state.root;
+    const cols = Number(body?.cols ?? 80);
+    const rows = Number(body?.rows ?? 24);
+    const id = `t${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    const isWin = process.platform === "win32";
+    const shell = isWin ? "powershell.exe" : process.env.SHELL || "/bin/bash";
+    const args = isWin ? ["-NoLogo", "-NoProfile"] : ["-i"];
+    const proc = import_node_child_process3.spawn(shell, args, {
+      cwd: import_node_fs3.existsSync(base) ? base : state.root,
+      env: { ...process.env, TERM: "xterm-256color", COLUMNS: String(cols), LINES: String(rows) },
+      windowsHide: true
+    });
+    const term = { proc, root: base, buffer: "", id };
+    sessions.set(id, term);
+    proc.stdout?.on("data", (d) => {
+      term.buffer += d.toString("utf-8");
+      if (term.buffer.length > 512 * 1024)
+        term.buffer = term.buffer.slice(-256 * 1024);
+    });
+    proc.stderr?.on("data", (d) => {
+      term.buffer += d.toString("utf-8");
+    });
+    proc.on("close", () => {
+      sessions.delete(id);
+    });
+    return { id };
+  });
+  method("terminal.input", async (body) => {
+    const id = String(body?.id ?? "");
+    const data = typeof body?.data === "string" ? body.data : "";
+    const t = sessions.get(id);
+    if (t === undefined)
+      throw httpError2(404, "终端不存在", "ENOENT");
+    t.proc.stdin?.write(data);
+    return { ok: true };
+  });
+  method("terminal.resize", async (body) => {
+    return { ok: true };
+  });
+  method("terminal.close", async (body) => {
+    const id = String(body?.id ?? "");
+    const t = sessions.get(id);
+    if (t !== undefined) {
+      try {
+        t.proc.kill();
+      } catch {}
+      sessions.delete(id);
+    }
+    return { ok: true };
+  });
+  method("terminal.probe", async (body) => {
+    const id = String(body?.id ?? "");
+    const cursor = Number(body?.cursor ?? 0);
+    const t = sessions.get(id);
+    if (t === undefined)
+      return { data: "", cursor: 0, alive: false };
+    const data = t.buffer.slice(cursor);
+    return { data, cursor: t.buffer.length, alive: true };
+  });
+  method("terminal.wsTicket", async () => ({ ticket: null, supported: false }));
+}
+function registerMiscRoutes({ method }, state) {
+  method("dev.log", async () => ({ ok: true }));
+  method("dev.version", async () => ({ version: "0.1.0", standalone: true }));
+  const floatUnsupported = async () => {
+    throw httpError2(501, "独立版不支持摸鱼模式", "UNSUPPORTED");
+  };
+  method("float.status", async () => ({ active: false, supported: false }));
+  method("float.getPrefs", async () => ({ alpha: 1, supported: false }));
+  method("float.setPrefs", async () => ({ ok: true, supported: false }));
+  method("float.start", floatUnsupported);
+  method("float.stop", async () => ({ ok: true }));
+  method("float.windows", async () => ({ windows: [] }));
+  method("float.diagnostics", async () => ({ ok: true }));
+  method("float.openPrivacy", async () => ({ ok: true }));
+  method("float.revealHelper", async () => ({ ok: true }));
+  method("float.saveReport", async () => ({ ok: true }));
+  method("float.saveExitState", async () => ({ ok: true }));
+  method("float.consumeExitState", async () => ({ state: null }));
+  method("app.newWindow", async () => {
+    throw httpError2(501, "独立版只支持单窗口", "UNSUPPORTED");
+  });
+  method("ssh.hosts", async () => {
+    const cfg = import_node_path3.join(import_node_os.homedir(), ".ssh", "config");
+    if (!import_node_fs3.existsSync(cfg))
+      return { hosts: [] };
+    const text = await import_promises2.readFile(cfg, "utf-8");
+    const hosts = [];
+    let cur = null;
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (line === "" || line.startsWith("#"))
+        continue;
+      const m = line.match(/^Host\s+(.+)$/i);
+      if (m) {
+        const names = m[1].split(/\s+/).filter((n) => !n.includes("*") && !n.includes("?"));
+        cur = names.length > 0 ? { name: names[0], hostName: names[0], user: null, port: null } : null;
+        if (cur !== null)
+          hosts.push(cur);
+        continue;
+      }
+      if (cur === null)
+        continue;
+      const hm = line.match(/^HostName\s+(.+)$/i);
+      const um = line.match(/^User\s+(.+)$/i);
+      const pm = line.match(/^Port\s+(\d+)$/i);
+      if (hm)
+        cur.hostName = hm[1].trim();
+      if (um)
+        cur.user = um[1].trim();
+      if (pm)
+        cur.port = Number(pm[1]);
+    }
+    return { hosts };
+  });
+  method("lsp.warm", async () => ({ ok: true, supported: false }));
+  method("lsp.definition", async () => ({ locations: [] }));
+  method("code.definition", async () => ({ locations: [] }));
+  method("code.tsDefinition", async () => ({ locations: [] }));
+  method("code.readTsLib", async () => ({ content: "" }));
+  method("code.resolvePath", async (body) => ({ path: typeof body?.path === "string" ? body.path : "" }));
+  method("lint.javascript", async () => ({ diagnostics: [] }));
+  method("fs.matchFiles", async (body) => {
+    const root = state.root;
+    const wanted = (Array.isArray(body?.files) ? body.files : []).map((f) => typeof f === "string" ? f : f?.path).filter(Boolean);
+    const matches = [];
+    for (const rel of wanted) {
+      const abs = import_node_path3.resolve(root, rel);
+      try {
+        const st = await import_promises2.stat(abs);
+        matches.push({ path: rel, name: import_node_path3.basename(rel), size: st.size, kind: st.isDirectory() ? "dir" : "file" });
+      } catch {}
+    }
+    return { matches };
+  });
+  method("fs.upload", async (body) => {
+    const root = state.root;
+    const dirRel = typeof body?.dir === "string" ? body.dir : "";
+    const files = Array.isArray(body?.files) ? body.files : [];
+    if (files.length === 0)
+      return { written: [] };
+    const dirAbs = import_node_path3.resolve(root, dirRel);
+    if (!import_node_fs3.existsSync(dirAbs))
+      await import_promises2.mkdir(dirAbs, { recursive: true });
+    const written = [];
+    for (const f of files) {
+      const name = typeof f?.name === "string" && f.name !== "" ? f.name : `file-${Date.now()}`;
+      if (name.includes("/") || name.includes("\\") || name === "..")
+        continue;
+      const b64 = typeof f?.data === "string" ? f.data : "";
+      const dst = import_node_path3.join(dirAbs, name);
+      await import_promises2.writeFile(dst, Buffer.from(b64, "base64"));
+      written.push(toPosix(import_node_path3.relative(import_node_path3.resolve(root), dst)));
+    }
+    return { written };
+  });
+}
+
+// src/server.js
 function createApp(options = {}) {
   const state = {
     root: options.root ?? process.cwd(),
     approvals: new Map,
-    embeddedConfig: options.embeddedConfig ?? null
+    embeddedConfig: options.embeddedConfig ?? null,
+    terminals: new Map,
+    trash: new Map
   };
   const routes = new Map;
   const streams = new Map;
@@ -391,84 +1464,30 @@ function createApp(options = {}) {
   };
   return { api, state };
 }
-function safeJoin(root, target) {
-  const abs = import_node_path2.resolve(root, target);
-  const rel = import_node_path2.relative(root, abs);
-  if (rel.startsWith("..") || rel !== "" && rel.split(import_node_path2.sep)[0] === "..") {
-    throw new Error("路径越界：" + target);
-  }
-  return abs;
-}
-function registerCoreRoutes({ method }, state) {
+function registerCoreRoutes(api, state) {
+  const { method } = api;
   method("project.info", async () => ({
     root: state.root,
     name: state.root.split(/[\\/]/).pop() ?? state.root
   }));
   method("project.setRoot", async (body) => {
     const next = typeof body?.root === "string" ? body.root : "";
-    if (next === "" || !import_node_fs2.existsSync(next))
+    if (next === "" || !import_node_fs4.existsSync(next))
       throw new Error("目录不存在：" + next);
-    state.root = import_node_path2.resolve(next);
+    state.root = import_node_path4.resolve(next);
     return { root: state.root };
   });
-  method("fs.readdir", async (body) => {
-    const rel = typeof body?.path === "string" ? body.path : ".";
-    const abs = safeJoin(state.root, rel);
-    const entries = await import_promises.readdir(abs, { withFileTypes: true });
-    return entries.filter((e) => e.name !== "node_modules" && e.name !== ".git").map((e) => ({ name: e.name, dir: e.isDirectory() })).sort((a, b) => a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1);
-  });
-  method("fs.readFile", async (body) => {
-    const rel = typeof body?.path === "string" ? body.path : "";
-    const abs = safeJoin(state.root, rel);
-    const content = await import_promises.readFile(abs, "utf-8");
-    return { path: rel, content };
-  });
-  method("fs.writeFile", async (body) => {
-    const rel = typeof body?.path === "string" ? body.path : "";
-    const content = typeof body?.content === "string" ? body.content : "";
-    const abs = safeJoin(state.root, rel);
-    await import_promises.mkdir(import_node_path2.dirname(abs), { recursive: true });
-    await import_promises.writeFile(abs, content, "utf-8");
-    return { path: rel, bytes: Buffer.byteLength(content) };
-  });
+  registerProjectRoutes(api, state);
+  registerFsRoutes(api, state);
+  registerMiscRoutes(api, state);
+  registerTerminalRoutes(api, state);
 }
-function run(cmd, args, cwd) {
-  return new Promise((resolvePromise) => {
-    const child = import_node_child_process2.spawn(cmd, args, { cwd, windowsHide: true });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d) => {
-      out += d;
-    });
-    child.stderr.on("data", (d) => {
-      err += d;
-    });
-    child.on("error", () => resolvePromise({ code: -1, out: "", err: "spawn failed" }));
-    child.on("close", (code) => resolvePromise({ code, out, err }));
-  });
+function registerGitRoutes(api, state) {
+  registerGitRoutes2(api, state);
 }
-function registerGitRoutes({ method }, state) {
-  method("git.status", async () => {
-    const r = await run("git", ["status", "--porcelain=v1"], state.root);
-    if (r.code !== 0)
-      return { isGit: false, files: [] };
-    const files = r.out.split(`
-`).filter(Boolean).map((line) => ({
-      status: line.slice(0, 2).trim(),
-      path: line.slice(3)
-    }));
-    return { isGit: true, files };
-  });
-  method("git.diff", async (body) => {
-    const p = typeof body?.path === "string" ? body.path : "";
-    const args = ["diff", "--no-color"];
-    if (p !== "")
-      args.push("--", p);
-    const r = await run("git", args, state.root);
-    return { diff: r.out };
-  });
-}
-function registerOpencodeRoutes({ method, stream }, state, bridge) {
+function registerOpencodeRoutes(api, state, bridge) {
+  const { method, stream } = api;
+  registerChatRoutes(api, state, bridge);
   method("opencode.info", async () => {
     const found = bridge.findOpencodeBin();
     return { ready: found !== null, bin: found === null ? null : found.bin };
@@ -544,7 +1563,8 @@ ${ctxSel.content}
     }
   });
 }
-function startServer({ state, routes, streams, staticDir, assets, port = 0 }) {
+function startServer({ state, routes, streams, staticDir, assets, port = 0, vendorDir }) {
+  const vendorRoot = vendorDir ?? import_node_path4.join(import_node_path4.dirname(staticDir ?? "."), "vendor");
   const embedded = assets instanceof Map ? assets : null;
   const readAsset = async (rel) => {
     if (embedded !== null) {
@@ -555,11 +1575,11 @@ function startServer({ state, routes, streams, staticDir, assets, port = 0 }) {
       }
       return null;
     }
-    const file = import_node_path2.join(staticDir, rel);
-    const s = await import_promises.stat(file);
+    const file = import_node_path4.join(staticDir, rel);
+    const s = await import_promises3.stat(file);
     if (!s.isFile())
       return null;
-    return { data: await import_promises.readFile(file), key: file };
+    return { data: await import_promises3.readFile(file), key: file };
   };
   const server = import_node_http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -569,6 +1589,58 @@ function startServer({ state, routes, streams, staticDir, assets, port = 0 }) {
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
+      return;
+    }
+    if (path.startsWith("/gufa-code/asset/")) {
+      const rest = decodeURIComponent(path.slice("/gufa-code/asset/".length));
+      const slash = rest.indexOf("/");
+      const prefix = slash < 0 ? rest : rest.slice(0, slash);
+      const sub = slash < 0 ? "" : rest.slice(slash + 1);
+      const roots = {
+        monaco: import_node_path4.join(vendorRoot, "monaco", "vs"),
+        xterm: import_node_path4.join(vendorRoot, "xterm")
+      };
+      const baseDir = roots[prefix];
+      if (baseDir === undefined) {
+        res.writeHead(404, { "content-type": "text/plain" });
+        res.end("unknown asset prefix: " + prefix);
+        return;
+      }
+      const abs = import_node_path4.resolve(baseDir, sub);
+      const relCheck = import_node_path4.relative(baseDir, abs);
+      if (relCheck.startsWith("..") || relCheck.split(import_node_path4.sep)[0] === "..") {
+        res.writeHead(403, { "content-type": "text/plain" });
+        res.end("forbidden");
+        return;
+      }
+      try {
+        const info = await import_promises3.stat(abs);
+        if (!info.isFile())
+          throw new Error("not a file");
+        const ext = abs.split(".").pop()?.toLowerCase() ?? "";
+        const types = {
+          js: "text/javascript; charset=utf-8",
+          mjs: "text/javascript; charset=utf-8",
+          css: "text/css; charset=utf-8",
+          json: "application/json; charset=utf-8",
+          map: "application/json; charset=utf-8",
+          html: "text/html; charset=utf-8",
+          svg: "image/svg+xml",
+          png: "image/png",
+          ttf: "font/ttf",
+          woff: "font/woff",
+          woff2: "font/woff2"
+        };
+        res.writeHead(200, {
+          "content-type": types[ext] ?? "application/octet-stream",
+          "content-length": String(info.size),
+          "cache-control": "public, max-age=3600"
+        });
+        res.end(await import_promises3.readFile(abs));
+      } catch {
+        res.writeHead(404, { "content-type": "text/plain" });
+        res.end("asset not found: " + rest);
+      }
       return;
     }
     if (path.startsWith("/api/")) {
@@ -631,7 +1703,13 @@ function startServer({ state, routes, streams, staticDir, assets, port = 0 }) {
         res.end(JSON.stringify({ ok: true, value }));
       } catch (error) {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: { code: "ERROR", message: String(error?.message ?? error) } }));
+        res.end(JSON.stringify({
+          ok: false,
+          error: {
+            code: typeof error?.code === "string" && error.code !== "" ? error.code : "ERROR",
+            message: String(error?.message ?? error)
+          }
+        }));
       }
       return;
     }

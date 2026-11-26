@@ -70,7 +70,7 @@
   .gufa-titlebar-actions .gufa-btn[title^="退出古法编程"] { display: none !important; }
 </style>
 </head>
-<body>
+<body data-ds-dark-theme="1">
 <div id="boot">正在启动古法编程…</div>
 <div id="root"></div>
 
@@ -121,7 +121,14 @@
       body: JSON.stringify(body ?? {}),
     })
     const j = await r.json()
-    if (!j.ok) throw new Error(j.error?.message ?? 'API 调用失败')
+    if (!j.ok) {
+      // 必须把 code 透传：前端按 error.code 分支处理
+      // （revision-conflict / clipboard-empty / ENOENT 等）
+      const err = new Error(j.error?.message ?? 'API 调用失败')
+      err.code = j.error?.code ?? 'ERROR'
+      err.status = r.status
+      throw err
+    }
     return j.value
   }
 
@@ -175,7 +182,18 @@
       if (name === 'locale') return localeApi
       if (name === 'slots') return slotsApi
       if (name === 'layout') return { selectPanel: noop }
-      if (name === 'uiWorkspace') return { pickDirectory: async () => null }
+      if (name === 'uiWorkspace') {
+        return {
+          // 前端「新建工作区 / 选择目录」会调它。走宿主注入的桥
+          // （Electron 主进程用原生对话框；浏览器版回落到手动输入路径）
+          pickDirectory: async () => {
+            try {
+              if (typeof window.__pickDirectory === 'function') return await window.__pickDirectory()
+            } catch { /* 落到 null */ }
+            return null
+          },
+        }
+      }
       return undefined
     },
     effect(fn) { const d = fn(); return typeof d === 'function' ? d : noop },
@@ -199,6 +217,15 @@
   // 强制锁定 opencode 后端：独立版没有 DSH 后端，若 localStorage 里残留
   // 'dsh'（比如误点过后端切换按钮），AI 会连不上。这里每次启动都纠正。
   try { localStorage.setItem('gufa-code:backend', 'opencode') } catch { /* 忽略 */ }
+
+  // 恢复上次打开的工作区到后端 state：worker 重启后后端不认识之前的 root，
+  // 会让「选择工作区」弹窗变成空的。这里在装配前先同步一次。
+  try {
+    const saved = localStorage.getItem('gufa-code:project')
+    if (saved !== null && saved !== '' && saved !== 'null') {
+      void api('project.open', { path: JSON.parse(saved) }).catch(() => {})
+    }
+  } catch { /* 忽略 */ }
 
   // 把 G 的 HTTP 层指向本地服务，并默认使用 opencode 后端
   G.api = api

@@ -16,6 +16,15 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve, relative, sep } from 'node:path'
 import { spawn } from 'node:child_process'
 
+import { registerFsRoutes } from './routes-fs.js'
+import {
+  registerProjectRoutes,
+  registerGitRoutes2,
+  registerTerminalRoutes,
+  registerMiscRoutes,
+  registerChatRoutes,
+} from './routes-rest.js'
+
 /* ── 全局状态 ──────────────────────────────────────────────────────────── */
 
 export function createApp(options = {}) {
@@ -23,6 +32,8 @@ export function createApp(options = {}) {
     root: options.root ?? process.cwd(),
     approvals: new Map(),
     embeddedConfig: options.embeddedConfig ?? null,
+    terminals: new Map(),
+    trash: new Map(),
   }
 
   const routes = new Map()
@@ -53,7 +64,10 @@ function safeJoin(root, target) {
 
 /* ── 路由注册 ──────────────────────────────────────────────────────────── */
 
-export function registerCoreRoutes({ method }, state) {
+export function registerCoreRoutes(api, state) {
+  const { method } = api
+
+  // 旧的自造接口保留（浏览器版调试可能还在用）
   method('project.info', async () => ({
     root: state.root,
     name: state.root.split(/[\\/]/).pop() ?? state.root,
@@ -66,31 +80,11 @@ export function registerCoreRoutes({ method }, state) {
     return { root: state.root }
   })
 
-  method('fs.readdir', async (body) => {
-    const rel = typeof body?.path === 'string' ? body.path : '.'
-    const abs = safeJoin(state.root, rel)
-    const entries = await readdir(abs, { withFileTypes: true })
-    return entries
-      .filter((e) => e.name !== 'node_modules' && e.name !== '.git')
-      .map((e) => ({ name: e.name, dir: e.isDirectory() }))
-      .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
-  })
-
-  method('fs.readFile', async (body) => {
-    const rel = typeof body?.path === 'string' ? body.path : ''
-    const abs = safeJoin(state.root, rel)
-    const content = await readFile(abs, 'utf-8')
-    return { path: rel, content }
-  })
-
-  method('fs.writeFile', async (body) => {
-    const rel = typeof body?.path === 'string' ? body.path : ''
-    const content = typeof body?.content === 'string' ? body.content : ''
-    const abs = safeJoin(state.root, rel)
-    await mkdir(dirname(abs), { recursive: true })
-    await writeFile(abs, content, 'utf-8')
-    return { path: rel, bytes: Buffer.byteLength(content) }
-  })
+  // ── 前端实际契约（client.js 的 G.api 方法名）──
+  registerProjectRoutes(api, state)
+  registerFsRoutes(api, state)
+  registerMiscRoutes(api, state)
+  registerTerminalRoutes(api, state)
 }
 
 /* ── git ───────────────────────────────────────────────────────────────── */
@@ -107,29 +101,17 @@ function run(cmd, args, cwd) {
   })
 }
 
-export function registerGitRoutes({ method }, state) {
-  method('git.status', async () => {
-    const r = await run('git', ['status', '--porcelain=v1'], state.root)
-    if (r.code !== 0) return { isGit: false, files: [] }
-    const files = r.out.split('\n').filter(Boolean).map((line) => ({
-      status: line.slice(0, 2).trim(),
-      path: line.slice(3),
-    }))
-    return { isGit: true, files }
-  })
-
-  method('git.diff', async (body) => {
-    const p = typeof body?.path === 'string' ? body.path : ''
-    const args = ['diff', '--no-color']
-    if (p !== '') args.push('--', p)
-    const r = await run('git', args, state.root)
-    return { diff: r.out }
-  })
+export function registerGitRoutes(api, state) {
+  registerGitRoutes2(api, state)
 }
 
 /* ── opencode ──────────────────────────────────────────────────────────── */
 
-export function registerOpencodeRoutes({ method, stream }, state, bridge) {
+export function registerOpencodeRoutes(api, state, bridge) {
+  const { method, stream } = api
+
+  // chat.* 是前端 AI 面板真正调用的入口，转给同一个 opencode 后端
+  registerChatRoutes(api, state, bridge)
   method('opencode.info', async () => {
     const found = bridge.findOpencodeBin()
     return { ready: found !== null, bin: found === null ? null : found.bin }
@@ -212,7 +194,9 @@ export function registerOpencodeRoutes({ method, stream }, state, bridge) {
 
 /* ── HTTP 服务 ─────────────────────────────────────────────────────────── */
 
-export function startServer({ state, routes, streams, staticDir, assets, port = 0 }) {
+export function startServer({ state, routes, streams, staticDir, assets, port = 0, vendorDir }) {
+  // vendor 目录：Monaco / xterm 静态资产根目录（默认取 staticDir 的上一级）
+  const vendorRoot = vendorDir ?? join(dirname(staticDir ?? '.'), 'vendor')
   /** 从内嵌资源读（单一 exe），否则读磁盘。 */
   const embedded = assets instanceof Map ? assets : null
   const readAsset = async (rel) => {
@@ -239,6 +223,62 @@ export function startServer({ state, routes, streams, staticDir, assets, port = 
     res.setHeader('access-control-allow-origin', '*')
     res.setHeader('access-control-allow-headers', 'content-type')
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
+
+    // ── 静态资产：/gufa-code/asset/<prefix>/<path>（Monaco / xterm）──
+    // 前端硬编码了这个前缀，必须原样提供，否则编辑器渲染不出来。
+    if (path.startsWith('/gufa-code/asset/')) {
+      const rest = decodeURIComponent(path.slice('/gufa-code/asset/'.length))
+      const slash = rest.indexOf('/')
+      const prefix = slash < 0 ? rest : rest.slice(0, slash)
+      const sub = slash < 0 ? '' : rest.slice(slash + 1)
+
+      const roots = {
+        monaco: join(vendorRoot, 'monaco', 'vs'),
+        xterm: join(vendorRoot, 'xterm'),
+      }
+      const baseDir = roots[prefix]
+      if (baseDir === undefined) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('unknown asset prefix: ' + prefix)
+        return
+      }
+      // 防目录穿越
+      const abs = resolve(baseDir, sub)
+      const relCheck = relative(baseDir, abs)
+      if (relCheck.startsWith('..') || relCheck.split(sep)[0] === '..') {
+        res.writeHead(403, { 'content-type': 'text/plain' })
+        res.end('forbidden')
+        return
+      }
+      try {
+        const info = await stat(abs)
+        if (!info.isFile()) throw new Error('not a file')
+        const ext = abs.split('.').pop()?.toLowerCase() ?? ''
+        const types = {
+          js: 'text/javascript; charset=utf-8',
+          mjs: 'text/javascript; charset=utf-8',
+          css: 'text/css; charset=utf-8',
+          json: 'application/json; charset=utf-8',
+          map: 'application/json; charset=utf-8',
+          html: 'text/html; charset=utf-8',
+          svg: 'image/svg+xml',
+          png: 'image/png',
+          ttf: 'font/ttf',
+          woff: 'font/woff',
+          woff2: 'font/woff2',
+        }
+        res.writeHead(200, {
+          'content-type': types[ext] ?? 'application/octet-stream',
+          'content-length': String(info.size),
+          'cache-control': 'public, max-age=3600',
+        })
+        res.end(await readFile(abs))
+      } catch {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('asset not found: ' + rest)
+      }
+      return
+    }
 
     // ── API ──
     if (path.startsWith('/api/')) {
@@ -287,7 +327,14 @@ export function startServer({ state, routes, streams, staticDir, assets, port = 
         res.end(JSON.stringify({ ok: true, value }))
       } catch (error) {
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ ok: false, error: { code: 'ERROR', message: String(error?.message ?? error) } }))
+        // 把业务码透传给前端（前端会按 error.code 分支处理，例如 revision-conflict）
+        res.end(JSON.stringify({
+          ok: false,
+          error: {
+            code: typeof error?.code === 'string' && error.code !== '' ? error.code : 'ERROR',
+            message: String(error?.message ?? error),
+          },
+        }))
       }
       return
     }

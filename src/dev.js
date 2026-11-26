@@ -21,7 +21,11 @@ function arg(name, fallback) {
 }
 
 const port = Number(arg('port', '8123'))
-const root = resolve(arg('root', process.cwd()))
+// MSYS 风格 /d/x 直接 resolve 会变成 D:\d\x，必须先转原生路径
+const rawRoot = arg('root', process.cwd())
+const root = resolve(/^\/[a-zA-Z](\/|$)/.test(rawRoot)
+  ? rawRoot.replace(/^\/([a-zA-Z])(\/.*)?$/, (_, d, rest) => `${d.toUpperCase()}:${rest ?? '\\'}`)
+  : rawRoot)
 
 const { api, state } = createApp({ root })
 registerCoreRoutes(api, state)
