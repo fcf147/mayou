@@ -34,6 +34,7 @@ export function createApp(options = {}) {
     embeddedConfig: options.embeddedConfig ?? null,
     terminals: new Map(),
     trash: new Map(),
+    tickets: new Map(),
   }
 
   const routes = new Map()
@@ -277,6 +278,79 @@ export function startServer({ state, routes, streams, staticDir, assets, port = 
         res.writeHead(404, { 'content-type': 'text/plain' })
         res.end('asset not found: ' + rest)
       }
+      return
+    }
+
+    // ── 终端输出流：GET /gufa-code/terminal-stream?ticket=..&root=..&id=..&since=.. ──
+    // 前端 xterm 靠这条 SSE 拿输出；不实现的话终端会一直空白。
+    if (path === '/gufa-code/terminal-stream') {
+      const url2 = new URL(req.url ?? '/', 'http://local')
+      const ticket = url2.searchParams.get('ticket') ?? ''
+      const id = url2.searchParams.get('id') ?? ''
+      const since = Number(url2.searchParams.get('since') ?? '0')
+
+      // ticket 校验（签过且未过期；带 id 时要求对得上）
+      const rec = state.tickets?.get(ticket)
+      if (rec === undefined || (rec.id !== '' && rec.id !== id)) {
+        res.writeHead(403, { 'content-type': 'text/plain' })
+        res.end('invalid ticket')
+        return
+      }
+
+      const term = state.terminals?.get(id)
+      if (term === undefined) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('terminal not found')
+        return
+      }
+
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      })
+
+      let closed = false
+      const emit = (obj) => {
+        if (closed) return
+        try { res.write(`data: ${JSON.stringify(obj)}\n\n`) } catch { closed = true }
+      }
+
+      emit({ type: 'ready' })
+
+      // 先补发 since 之后的积压输出（断线重连 / 首次打开都能拿到历史）
+      let cursor = Number.isFinite(since) && since > 0 ? since : 0
+      if (term.buffer.length > cursor) {
+        emit({ type: 'output', data: term.buffer.slice(cursor), offset: cursor, replay: true })
+        cursor = term.buffer.length
+      }
+
+      // 之后增量推送
+      term.subscribers ??= new Set()
+      const push = (chunk) => {
+        if (closed) return
+        const offset = cursor
+        cursor += chunk.length
+        emit({ type: 'output', data: chunk, offset })
+      }
+      term.subscribers.add(push)
+
+      // 心跳，避免中间层断开空闲连接
+      const beat = setInterval(() => {
+        if (closed) return
+        try { res.write(': ping\n\n') } catch { closed = true }
+      }, 15000)
+
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        clearInterval(beat)
+        term.subscribers?.delete(push)
+        try { res.end() } catch { /* ignore */ }
+      }
+      req.on('close', cleanup)
+      req.on('aborted', cleanup)
       return
     }
 

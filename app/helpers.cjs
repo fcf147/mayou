@@ -1300,23 +1300,48 @@ function registerTerminalRoutes({ method }, state) {
     const id = `t${Date.now()}${Math.floor(Math.random() * 1000)}`;
     const isWin = process.platform === "win32";
     const shell = isWin ? "powershell.exe" : process.env.SHELL || "/bin/bash";
-    const args = isWin ? ["-NoLogo", "-NoProfile"] : ["-i"];
+    const args = isWin ? [
+      "-NoLogo",
+      "-NoProfile",
+      "-NoExit",
+      "-Command",
+      "$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; try { chcp 65001 | Out-Null } catch {}"
+    ] : ["-i"];
     const proc = import_node_child_process3.spawn(shell, args, {
       cwd: import_node_fs3.existsSync(base) ? base : state.root,
-      env: { ...process.env, TERM: "xterm-256color", COLUMNS: String(cols), LINES: String(rows) },
+      env: {
+        ...process.env,
+        TERM: "xterm-256color",
+        COLUMNS: String(cols),
+        LINES: String(rows),
+        ...process.platform === "win32" ? { PYTHONIOENCODING: "utf-8", POWERSHELL_TELEMETRY_OPTOUT: "1" } : {}
+      },
       windowsHide: true
     });
-    const term = { proc, root: base, buffer: "", id };
+    const term = { proc, root: base, buffer: "", id, subscribers: new Set };
     sessions.set(id, term);
-    proc.stdout?.on("data", (d) => {
-      term.buffer += d.toString("utf-8");
-      if (term.buffer.length > 512 * 1024)
-        term.buffer = term.buffer.slice(-256 * 1024);
-    });
-    proc.stderr?.on("data", (d) => {
-      term.buffer += d.toString("utf-8");
-    });
+    const onData = (d) => {
+      const chunk = d.toString("utf-8");
+      term.buffer += chunk;
+      if (term.buffer.length > 1024 * 1024)
+        term.buffer = term.buffer.slice(-512 * 1024);
+      for (const fn of term.subscribers) {
+        try {
+          fn(chunk);
+        } catch {}
+      }
+    };
+    proc.stdout?.on("data", onData);
+    proc.stderr?.on("data", onData);
     proc.on("close", () => {
+      for (const fn of term.subscribers) {
+        try {
+          fn(`\r
+[进程已退出]\r
+`);
+        } catch {}
+      }
+      term.subscribers.clear();
       sessions.delete(id);
     });
     return { id };
@@ -1353,7 +1378,16 @@ function registerTerminalRoutes({ method }, state) {
     const data = t.buffer.slice(cursor);
     return { data, cursor: t.buffer.length, alive: true };
   });
-  method("terminal.wsTicket", async () => ({ ticket: null, supported: false }));
+  method("terminal.wsTicket", async (body) => {
+    const id = String(body?.id ?? "");
+    const ticket = `tk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    state.tickets.set(ticket, { id, at: Date.now(), loose: id === "" });
+    for (const [k, v] of state.tickets) {
+      if (Date.now() - v.at > 60000)
+        state.tickets.delete(k);
+    }
+    return { ticket, supported: true };
+  });
 }
 function registerMiscRoutes({ method }, state) {
   method("dev.log", async () => ({ ok: true }));
@@ -1459,7 +1493,8 @@ function createApp(options = {}) {
     approvals: new Map,
     embeddedConfig: options.embeddedConfig ?? null,
     terminals: new Map,
-    trash: new Map
+    trash: new Map,
+    tickets: new Map
   };
   const routes = new Map;
   const streams = new Map;
@@ -1649,6 +1684,81 @@ function startServer({ state, routes, streams, staticDir, assets, port = 0, vend
         res.writeHead(404, { "content-type": "text/plain" });
         res.end("asset not found: " + rest);
       }
+      return;
+    }
+    if (path === "/gufa-code/terminal-stream") {
+      const url2 = new URL(req.url ?? "/", "http://local");
+      const ticket = url2.searchParams.get("ticket") ?? "";
+      const id = url2.searchParams.get("id") ?? "";
+      const since = Number(url2.searchParams.get("since") ?? "0");
+      const rec = state.tickets?.get(ticket);
+      if (rec === undefined || rec.id !== "" && rec.id !== id) {
+        res.writeHead(403, { "content-type": "text/plain" });
+        res.end("invalid ticket");
+        return;
+      }
+      const term = state.terminals?.get(id);
+      if (term === undefined) {
+        res.writeHead(404, { "content-type": "text/plain" });
+        res.end("terminal not found");
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+        "x-accel-buffering": "no"
+      });
+      let closed = false;
+      const emit = (obj) => {
+        if (closed)
+          return;
+        try {
+          res.write(`data: ${JSON.stringify(obj)}
+
+`);
+        } catch {
+          closed = true;
+        }
+      };
+      emit({ type: "ready" });
+      let cursor = Number.isFinite(since) && since > 0 ? since : 0;
+      if (term.buffer.length > cursor) {
+        emit({ type: "output", data: term.buffer.slice(cursor), offset: cursor, replay: true });
+        cursor = term.buffer.length;
+      }
+      term.subscribers ??= new Set;
+      const push = (chunk) => {
+        if (closed)
+          return;
+        const offset = cursor;
+        cursor += chunk.length;
+        emit({ type: "output", data: chunk, offset });
+      };
+      term.subscribers.add(push);
+      const beat = setInterval(() => {
+        if (closed)
+          return;
+        try {
+          res.write(`: ping
+
+`);
+        } catch {
+          closed = true;
+        }
+      }, 15000);
+      const cleanup = () => {
+        if (closed)
+          return;
+        closed = true;
+        clearInterval(beat);
+        term.subscribers?.delete(push);
+        try {
+          res.end();
+        } catch {}
+      };
+      req.on("close", cleanup);
+      req.on("aborted", cleanup);
       return;
     }
     if (path.startsWith("/api/")) {

@@ -449,26 +449,53 @@ export function registerTerminalRoutes({ method }, state) {
     const rows = Number(body?.rows ?? 24)
     const id = `t${Date.now()}${Math.floor(Math.random() * 1000)}`
 
-    // Windows 用 PowerShell，其它平台用 $SHELL
+    // Windows 下 PowerShell 默认按 GBK 输出，前端 xterm 按 UTF-8 解码会乱码。
+    // 通过环境变量 + 启动参数把编码切成 UTF-8，同时保持真正的交互式 shell
+    // （不用 Read-Host 包循环，否则会丢掉行编辑 / Tab 补全）。
     const isWin = process.platform === 'win32'
     const shell = isWin ? 'powershell.exe' : (process.env.SHELL || '/bin/bash')
-    const args = isWin ? ['-NoLogo', '-NoProfile'] : ['-i']
+    const args = isWin
+      ? ['-NoLogo', '-NoProfile', '-NoExit', '-Command',
+         '$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; try { chcp 65001 | Out-Null } catch {}']
+      : ['-i']
 
     const proc = spawn(shell, args, {
       cwd: existsSync(base) ? base : state.root,
-      env: { ...process.env, TERM: 'xterm-256color', COLUMNS: String(cols), LINES: String(rows) },
+      env: {
+        ...process.env,
+        TERM: 'xterm-256color',
+        COLUMNS: String(cols),
+        LINES: String(rows),
+        // 让子进程输出走 UTF-8，避免中文乱码
+        ...(process.platform === 'win32'
+          ? { PYTHONIOENCODING: 'utf-8', POWERSHELL_TELEMETRY_OPTOUT: '1' }
+          : {}),
+      },
       windowsHide: true,
     })
 
-    const term = { proc, root: base, buffer: '', id }
+    const term = { proc, root: base, buffer: '', id, subscribers: new Set() }
     sessions.set(id, term)
 
-    proc.stdout?.on('data', (d) => {
-      term.buffer += d.toString('utf-8')
-      if (term.buffer.length > 512 * 1024) term.buffer = term.buffer.slice(-256 * 1024)
+    // 输出进缓冲（供 since 补发），同时推给所有 SSE 订阅者
+    const onData = (d) => {
+      const chunk = d.toString('utf-8')
+      term.buffer += chunk
+      // 缓冲只保留最近 1MB，避免长会话吃内存
+      if (term.buffer.length > 1024 * 1024) term.buffer = term.buffer.slice(-512 * 1024)
+      for (const fn of term.subscribers) {
+        try { fn(chunk) } catch { /* 单个订阅者出错不影响其它 */ }
+      }
+    }
+    proc.stdout?.on('data', onData)
+    proc.stderr?.on('data', onData)
+    proc.on('close', () => {
+      for (const fn of term.subscribers) {
+        try { fn('\r\n[进程已退出]\r\n') } catch { /* ignore */ }
+      }
+      term.subscribers.clear()
+      sessions.delete(id)
     })
-    proc.stderr?.on('data', (d) => { term.buffer += d.toString('utf-8') })
-    proc.on('close', () => { sessions.delete(id) })
 
     return { id }
   })
@@ -498,8 +525,7 @@ export function registerTerminalRoutes({ method }, state) {
   })
 
   /**
-   * 读取终端输出。前端用轮询方式拉增量。
-   * 返回 { data, cursor }
+   * 读取终端输出（保留的轮询接口）。
    */
   method('terminal.probe', async (body) => {
     const id = String(body?.id ?? '')
@@ -510,7 +536,21 @@ export function registerTerminalRoutes({ method }, state) {
     return { data, cursor: t.buffer.length, alive: true }
   })
 
-  method('terminal.wsTicket', async () => ({ ticket: null, supported: false }))
+  /**
+   * 前端真正的终端数据通道：先拿 ticket，再开
+   *   GET /gufa-code/terminal-stream?ticket=..&root=..&id=..&since=..
+   * 的 SSE 流。这里签发一个短期有效的 ticket（本地单用户，校验作用有限但保持协议一致）。
+   */
+  method('terminal.wsTicket', async (body) => {
+    // 前端可能不带 id（先拿 ticket 再带 id 开流），此时只校验 ticket 存在性
+    const id = String(body?.id ?? '')
+    const ticket = `tk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+    state.tickets.set(ticket, { id, at: Date.now(), loose: id === '' })
+    for (const [k, v] of state.tickets) {
+      if (Date.now() - v.at > 60_000) state.tickets.delete(k)
+    }
+    return { ticket, supported: true }
+  })
 }
 
 /* ── dev / float / misc ────────────────────────────────────────────────── */
