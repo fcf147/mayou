@@ -68,6 +68,10 @@
 
   /* 返回经典模式：title 以「退出古法编程」开头 */
   .gufa-titlebar-actions .gufa-btn[title^="退出古法编程"] { display: none !important; }
+
+  /* 「新建工作区」与「选择工作区」对话框里的「新建工作区」是同一个动作
+     （都调用 createWorkspace），保留对话框内那个，隐藏工具栏重复入口。 */
+  .gufa-titlebar-actions .gufa-btn[title="新建工作区"] { display: none !important; }
 </style>
 </head>
 <body data-ds-dark-theme="1">
@@ -184,13 +188,31 @@
       if (name === 'layout') return { selectPanel: noop }
       if (name === 'uiWorkspace') {
         return {
-          // 前端「新建工作区 / 选择目录」会调它。走宿主注入的桥
+          // 前端「选择目录 / 新建工作区」会调它。走宿主注入的桥
           // （Electron 主进程用原生对话框；浏览器版回落到手动输入路径）
           pickDirectory: async () => {
             try {
               if (typeof window.__pickDirectory === 'function') return await window.__pickDirectory()
             } catch { /* 落到 null */ }
             return null
+          },
+          // createWorkspace 走正规路径时会调它（id 用 root 表示）
+          openWorkspace: async () => null,
+          startSession: async () => null,
+        }
+      }
+      if (name === 'workspaces') {
+        // 提供 workspaces 服务，让「新建工作区」走「选目录即建」的快路径，
+        // 而不是退化成要手填「父目录 + 名称」的表单。
+        return {
+          list: async () => {
+            const v = await api('workspaces.list', {})
+            return Array.isArray(v?.workspaces) ? v.workspaces : []
+          },
+          create: async ({ path }) => {
+            if (typeof path !== 'string' || path === '') return null
+            const view = await api('project.open', { path })
+            return { id: view.root, name: view.name, path: view.root }
           },
         }
       }

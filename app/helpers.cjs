@@ -1038,9 +1038,17 @@ function registerProjectRoutes({ method }, state) {
       import_node_path3.join(home, "Code"),
       import_node_path3.join(home, "workspace"),
       import_node_path3.join(home, "src"),
-      import_node_path3.join(home, "Desktop", "projects")
+      import_node_path3.join(home, "Desktop", "projects"),
+      import_node_path3.join(home, "Desktop", "code")
     ])
       push(d, `common:${d}`);
+    if (process.platform === "win32") {
+      for (const drive of ["C:", "D:", "E:"]) {
+        for (const sub of ["Desktop", "Projects", "projects", "code", "workspace"]) {
+          push(`${drive}\\${sub}`, `drive:${drive}\\${sub}`);
+        }
+      }
+    }
     return { workspaces: list };
   });
   method("workspaces.sessions", async () => ({ sessions: [] }));

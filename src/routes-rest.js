@@ -171,15 +171,24 @@ export function registerProjectRoutes({ method }, state) {
     push(state.root, 'current')
     for (const p of state.recentRoots ?? []) push(p, `recent:${p}`)
 
-    // 常见开发目录（存在才列），方便首次使用时快速选到自己的项目
+    // 常见开发目录：存在就列出来，方便首次使用时直接点选
     const home = homedir()
     for (const d of [
       join(home, 'Desktop'), join(home, 'Documents'),
       join(home, 'Projects'), join(home, 'projects'),
       join(home, 'code'), join(home, 'Code'),
       join(home, 'workspace'), join(home, 'src'),
-      join(home, 'Desktop', 'projects'),
+      join(home, 'Desktop', 'projects'), join(home, 'Desktop', 'code'),
     ]) push(d, `common:${d}`)
+
+    // 常见盘符根目录下的项目文件夹（Windows）：D:\Desktop 之类
+    if (process.platform === 'win32') {
+      for (const drive of ['C:', 'D:', 'E:']) {
+        for (const sub of ['Desktop', 'Projects', 'projects', 'code', 'workspace']) {
+          push(`${drive}\\${sub}`, `drive:${drive}\\${sub}`)
+        }
+      }
+    }
 
     return { workspaces: list }
   })
