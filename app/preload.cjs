@@ -17,6 +17,15 @@ contextBridge.exposeInMainWorld('__pickDirectory', async () => {
   }
 })
 
+// 系统通知：{ title, body, silent? }
+contextBridge.exposeInMainWorld('__notify', async (payload) => {
+  try {
+    return await ipcRenderer.invoke('codebuddy:notify', payload ?? {})
+  } catch {
+    return { ok: false, reason: 'ipc-error' }
+  }
+})
+
 // 摸鱼（全屏系统更新伪装）：进出时切换真正的全屏 + 注册全局退出快捷键
 contextBridge.exposeInMainWorld('__updateScreen', async (open) => {
   try {

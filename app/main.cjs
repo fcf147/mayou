@@ -32,7 +32,7 @@ logLine('resourcesPath=' + (process.resourcesPath || '(none)'))
 logLine('ELECTRON_RUN_AS_NODE=' + String(process.env.ELECTRON_RUN_AS_NODE))
 
 // ---- 虚拟 GPU 兼容：必须在 ready 之前调用 ----
-const { app, BrowserWindow, dialog, shell, ipcMain, Menu, globalShortcut } = require('electron')
+const { app, BrowserWindow, dialog, shell, ipcMain, Menu, globalShortcut, Notification } = require('electron')
 try {
   app.disableHardwareAcceleration()
   logLine('disableHardwareAcceleration OK')
@@ -262,6 +262,31 @@ async function boot() {
 
   // 摸鱼（全屏系统更新伪装）时的全屏切换 + 全局退出快捷键。
   // 全局注册 Ctrl+Alt+Q：即使焦点不在页面里也能退出，避免把用户困在全屏画面。
+  // 系统通知：前端在「回答完成 / 出错 / 需要授权」时调用。
+  // 只有主进程能创建 Notification，渲染进程通过 preload 桥过来。
+  ipcMain.handle('codebuddy:notify', async (_event, payload) => {
+    try {
+      if (Notification === undefined || !Notification.isSupported()) return { ok: false, reason: 'unsupported' }
+      const title = typeof payload?.title === 'string' && payload.title !== '' ? payload.title : '古法编程'
+      const body = typeof payload?.body === 'string' ? payload.body : ''
+      const n = new Notification({
+        title,
+        body: body.slice(0, 240),
+        silent: payload?.silent === true,
+      })
+      n.on('click', () => {
+        try { if (win !== null && !win.isDestroyed()) { win.show(); win.focus() } } catch { /* ignore */ }
+      })
+      n.show()
+      logLine(`notify: ${title} / ${body.slice(0, 60)}`)
+      return { ok: true }
+    } catch (e) {
+      logLine('notify failed: ' + e)
+      return { ok: false, reason: String(e) }
+    }
+  })
+
+  // 设置页快捷键录入时，临时挂起全局快捷键，避免冲突
   ipcMain.handle('codebuddy:updateScreen', async (_event, open) => {
     try {
       if (open === true) {

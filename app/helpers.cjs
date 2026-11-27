@@ -21830,8 +21830,7 @@ var DEFAULT_SETTINGS = {
   ai: {
     temperature: 0.7,
     maxContextMessages: 30,
-    alwaysIncludeActiveFile: false,
-    streamResponse: true
+    alwaysIncludeActiveFile: false
   },
   terminal: {
     fontSize: 12.5,

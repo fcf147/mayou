@@ -34,7 +34,6 @@ export const DEFAULT_SETTINGS = {
     temperature: 0.7,
     maxContextMessages: 30,
     alwaysIncludeActiveFile: false,
-    streamResponse: true,
   },
   // ── 终端 ──
   terminal: {
