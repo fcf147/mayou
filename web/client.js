@@ -7952,7 +7952,7 @@ G.ChatPanel = function ChatPanel(props) {
         : null,
       h(
         'div',
-        { className: 'gufa-chat-composer', 'data-focus': inputFocused ? '' : undefined },
+        { className: 'gufa-chat-card', 'data-focus': inputFocused ? '' : undefined },
         /* 上方：输入框 + 内联的快捷动作（有编辑器上下文时才显示） */
         h(
           'div',
