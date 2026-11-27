@@ -370,7 +370,7 @@ const DICT_ZH = {
   'chat.history': '历史对话',
   'chat.noHistory': '暂无历史对话',
   'chat.deleteChat': '删除对话',
-  'chat.inputPlaceholder': '问问 AI，或让它解释左侧代码…（Enter 发送，Shift+Enter 换行）',
+  'chat.inputPlaceholder': '问问 AI，或让它解释左侧代码…',
   'chat.send': '发送',
   'chat.stop': '停止',
   'chat.you': '你',
@@ -7982,14 +7982,16 @@ G.ChatPanel = function ChatPanel(props) {
               t('chat.send'),
             ),
       ),
-      h(
-        'div',
-        { className: 'gufa-chat-foot' },
-        h('span', { className: 'gufa-chat-foot-dim' }, GUFA_CHAT_LABELS.ctrlHint),
-        h('span', { className: 'gufa-chat-foot-dim' }, activeConversation === null
-          ? GUFA_CHAT_LABELS.newConversation
-          : `${activeMessages.length} · ${conversations.length}/${GUFA_CHAT_CONVERSATION_LIMIT}`),
-      ),
+      // 底部信息行：只在有对话时显示条数，否则整行不渲染（避免留空白占位）
+      activeConversation === null
+        ? null
+        : h(
+            'div',
+            { className: 'gufa-chat-foot' },
+            h('span', { className: 'gufa-chat-foot-dim' }),
+            h('span', { className: 'gufa-chat-foot-dim' },
+              `${activeMessages.length} · ${conversations.length}/${GUFA_CHAT_CONVERSATION_LIMIT}`),
+          ),
     ),
   )
 }
