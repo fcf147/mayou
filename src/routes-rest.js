@@ -158,15 +158,7 @@ export function registerChatRoutes(api, state, bridge) {
     }
   })
 
-  /** 切换模型（当前服务商内）。 */
-  method('chat.setModel', async (body) => {
-    const store = state.providerStore
-    if (store === null || store === undefined) throw httpError(500, '服务商存储未初始化', 'NO_STORE')
-    const modelId = typeof body?.modelId === 'string' ? body.modelId : ''
-    if (modelId === '') throw httpError(400, '缺少 modelId', 'BAD_INPUT')
-    store.setCurrent(store.currentProvider(), modelId)
-    return { current: modelId, name: modelId }
-  })
+
 
   /**
    * G.stream('chat.stream', { messages, context })

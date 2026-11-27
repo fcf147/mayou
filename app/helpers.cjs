@@ -20168,16 +20168,6 @@ function registerChatRoutes(api, state, bridge) {
       ready: found !== null
     };
   });
-  method("chat.setModel", async (body) => {
-    const store = state.providerStore;
-    if (store === null || store === undefined)
-      throw httpError3(500, "服务商存储未初始化", "NO_STORE");
-    const modelId = typeof body?.modelId === "string" ? body.modelId : "";
-    if (modelId === "")
-      throw httpError3(400, "缺少 modelId", "BAD_INPUT");
-    store.setCurrent(store.currentProvider(), modelId);
-    return { current: modelId, name: modelId };
-  });
   stream("chat.stream", async (body, { send, close }) => {
     const found = bridge.findOpencodeBin();
     if (found === null) {
@@ -20935,17 +20925,6 @@ function registerOpencodeRoutes(api, state, bridge) {
       models: info.models,
       contextLimit: 0
     };
-  });
-  method("chat.setModel", async (body) => {
-    const modelId = typeof body?.modelId === "string" ? body.modelId : "";
-    if (modelId === "")
-      throw new Error("缺少 modelId");
-    const info = describeModels(state);
-    const found = info.models.find((m) => m.id === modelId);
-    if (found === undefined)
-      throw new Error("配置里没有这个模型：" + modelId);
-    state.currentModel = modelId;
-    return { current: found.id, name: found.name };
   });
   method("opencode.permission", async (body) => {
     const id = Number(body?.requestId);

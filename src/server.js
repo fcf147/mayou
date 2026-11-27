@@ -215,16 +215,7 @@ export function registerOpencodeRoutes(api, state, bridge) {
     }
   })
 
-  /** 切换模型（运行时内存）。 */
-  method('chat.setModel', async (body) => {
-    const modelId = typeof body?.modelId === 'string' ? body.modelId : ''
-    if (modelId === '') throw new Error('缺少 modelId')
-    const info = describeModels(state)
-    const found = info.models.find((m) => m.id === modelId)
-    if (found === undefined) throw new Error('配置里没有这个模型：' + modelId)
-    state.currentModel = modelId
-    return { current: found.id, name: found.name }
-  })
+
 
   method('opencode.permission', async (body) => {
     const id = Number(body?.requestId)
