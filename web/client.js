@@ -12445,30 +12445,14 @@ G.ChatDock = function ChatDock(props) {
   return h(
     'div',
     { className: 'gufa-chatdock' },
-    h(
-      'div',
-      { className: 'gufa-dock-toolbar' },
-      h(G.Icon, { name: 'sparkles', size: 14 }),
-      h('span', { className: 'gufa-dock-title' }, t('dock.title')),
-      h('span', { className: 'gufa-dock-sub' }, phase === 'docked' && typeof props.sessionTitle === 'string' && props.sessionTitle !== '' ? props.sessionTitle : t('dock.sub')),
-      phase === 'docked' ? h('span', { className: 'gufa-dock-live', title: t('dock.live') }) : null,
-      h('div', { className: 'gufa-dock-fill' }),
-      h(G.IconButton, { title: t('dock.sessions'), onClick: () => props.onOpenSessions?.() }, h(G.Icon, { name: 'history', size: 14 })),
-      h(G.IconButton, { title: t('dock.newSession'), onClick: newSession }, h(G.Icon, { name: 'plus', size: 14 })),
-    ),
+    // 独立版：外层工具栏整条去掉。内层 chat-head 已包含
+    // 标题 / 模型名 / 历史 / 新建，外层再放一份纯属浪费竖向空间。
     h(
       'div',
       { className: 'gufa-dock-host', ref: hostRef },
       error !== '' ? h('div', { className: 'gufa-error-banner', style: { margin: '6px 8px' } }, h(G.Icon, { name: 'warn', size: 12 }), h('span', { style: { flex: '1 1 auto' } }, error), h(G.IconButton, { title: t('common.close'), onClick: () => setError('') }, h(G.Icon, { name: 'close', size: 11 }))) : null,
-      missing
-        ? h(
-            'div',
-            { className: 'gufa-dock-notice' },
-            h(G.Icon, { name: 'warn', size: 12 }),
-            h('span', { style: { flex: '1 1 auto' } }, t('dock.missingNotice')),
-            h(G.IconButton, { title: t('dock.retry'), onClick: retry }, h(G.Icon, { name: 'refresh', size: 12 })),
-          )
-        : null,
+      // 独立版没有官方会话可连，这条「未连接」提示永远会亮着 —— 去掉它。
+      null,
       missing
         ? h(
             'div',

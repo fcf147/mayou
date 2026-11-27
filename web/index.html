@@ -66,6 +66,25 @@
      同时兜住旧文案，避免以后改动又漏掉。 */
   .gufa-titlebar-actions .gufa-btn[title^="退出古法编程"],
   .gufa-titlebar-actions .gufa-btn[title^="关闭当前工作区"] { display: none !important; }
+
+  /* AI 面板头部压缩：原来外层 toolbar + 未连接提示 + 内层 head 共约 103px，
+     合并后只剩一行，并收紧内边距。 */
+  .gufa-chatdock .gufa-dock-host > .gufa-dock-notice { display: none !important; }
+  .gufa-chatdock .gufa-dock-toolbar { height: 30px !important; }
+  .gufa-chat-head.gufa-panel-head {
+    height: 30px !important;
+    padding: 0 6px 0 10px !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0 !important;
+    text-transform: none !important;
+    color: var(--gufa-text) !important;
+  }
+  .gufa-chat-head .gufa-chat-model {
+    font-size: 10.5px !important;
+    opacity: .72;
+    max-width: 118px;
+  }
 </style>
 </head>
 <body data-ds-dark-theme="1">
