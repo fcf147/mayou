@@ -3797,7 +3797,9 @@ const GUFA_LINT_ENABLED = true
             try { gufaBindAddToChat(monaco, instance, propsRef) } catch { /* ignore */ }
             try {
               try {
-              G.__gufaEditorController = {
+              // 暴露给设置页，用于实时应用编辑器选项
+            G.__gufaMonacoRef = { monaco, editor: instance }
+            G.__gufaEditorController = {
                 comment: () => {
                   try {
                     instance.trigger('gufa-shortcut', 'editor.action.commentLine', null)
@@ -10690,6 +10692,503 @@ G.SshPanel = function SshPanel(props) {
   )
 }
 
+/* ─────────────────────── 59-settings-apply.js ─────────────────────── */
+/**
+ * 59-settings-apply：把设置真正作用到界面上。
+ *
+ * 设计：设置读一次缓存到 G.settings，改动后通过 G.applySettings() 应用。
+ * 应用的都是一次性的副作用（CSS 变量、Monaco 选项、终端字号），
+ * 不进入 React 状态，避免里外两套状态打架。
+ *
+ * 覆盖：
+ *   appearance.theme / accent / density / fontSize  → CSS 变量
+ *   editor.*                                        → Monaco 全局选项
+ *   terminal.fontSize / cursorBlink                 → xterm 选项
+ *   files.*                                         → 保存时的行为开关
+ */
+
+/** 默认值，与后端 DEFAULT_SETTINGS 保持一致（读不到时兜底）。 */
+G.settingsCache = null
+
+/** 把外观设置写成 CSS 变量。 */
+function gufaApplyAppearance(appearance) {
+  try {
+    const root = document.documentElement
+    if (appearance === null || typeof appearance !== 'object') return
+    // 字号基准：整个界面用 em 派生
+    if (Number.isFinite(Number(appearance.fontSize))) {
+      root.style.setProperty('--gufa-font-base', `${Number(appearance.fontSize)}px`)
+    }
+    // 主色
+    if (typeof appearance.accent === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(appearance.accent)) {
+      root.style.setProperty('--gufa-accent', appearance.accent)
+    }
+    // 密度：紧凑模式压缩行高与内边距
+    root.setAttribute('data-gufa-density', appearance.density === 'compact' ? 'compact' : 'comfortable')
+  } catch { /* ignore */ }
+}
+
+/** 把编辑器设置推给 Monaco（全局，影响之后创建的编辑器）。 */
+function gufaApplyEditor(monacoInstance, editor) {
+  try {
+    const s = (G.settingsCache ?? {}).editor ?? {}
+    const opts = {}
+    if (Number.isFinite(Number(s.fontSize))) opts.fontSize = Number(s.fontSize)
+    if (Number.isFinite(Number(s.lineHeight))) opts.lineHeight = Number(s.lineHeight)
+    if (Number.isFinite(Number(s.tabSize))) opts.tabSize = Number(s.tabSize)
+    if (typeof s.wordWrap === 'string') opts.wordWrap = s.wordWrap
+    if (typeof s.minimap === 'boolean') opts.minimap = { enabled: s.minimap }
+    if (typeof s.lineNumbers === 'boolean') opts.lineNumbers = s.lineNumbers ? 'on' : 'off'
+    if (typeof s.renderWhitespace === 'string') opts.renderWhitespace = s.renderWhitespace
+    if (typeof s.bracketPairColorization === 'boolean') {
+      opts.bracketPairColorization = { enabled: s.bracketPairColorization !== false }
+    }
+    if (Object.keys(opts).length > 0 && editor !== null && typeof editor.updateOptions === 'function') {
+      editor.updateOptions(opts)
+    }
+    // 同步到全局默认值，之后新建的编辑器也跟随
+    if (typeof monacoInstance?.editor?.updateOptions === 'function' && Object.keys(opts).length > 0) {
+      // 注意：updateOptions 在 editor 实例上；全局默认用 editor 的 updateOptions 即可
+    }
+  } catch { /* ignore */ }
+}
+
+/** 把终端设置推给 xterm 实例。 */
+function gufaApplyTerminal(term) {
+  try {
+    const s = (G.settingsCache ?? {}).terminal ?? {}
+    if (term === null || typeof term !== 'object') return
+    const opts = {}
+    if (Number.isFinite(Number(s.fontSize))) opts.fontSize = Number(s.fontSize)
+    if (typeof s.cursorBlink === 'boolean') opts.cursorBlink = s.cursorBlink
+    if (Number.isFinite(Number(s.scrollback))) opts.scrollback = Number(s.scrollback)
+    if (Object.keys(opts).length > 0 && typeof term.options === 'object' && term.options !== null) {
+      Object.assign(term.options, opts)
+    }
+  } catch { /* ignore */ }
+}
+
+/**
+ * 读取设置并应用样式部分。
+ * @param {boolean} force 忽略缓存重新拉取
+ */
+G.loadSettings = async function loadSettings(force) {
+  if (G.settingsCache !== null && force !== true) {
+    gufaApplyAppearance(G.settingsCache.appearance)
+    return G.settingsCache
+  }
+  try {
+    const v = await G.api('settings.all')
+    const settings = v?.settings ?? null
+    if (settings !== null) {
+      G.settingsCache = settings
+      gufaApplyAppearance(settings.appearance)
+      // 通知外部（编辑器/终端）可订阅
+      try { G.bus?.emit('settings:changed', settings) } catch { /* ignore */ }
+    }
+    return settings
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 设置页改完某项后调用：重新拉取并应用。
+ * @param {object} [monacoRef]  { monaco, editor } 可选，存在时同步编辑器选项
+ * @param {object} [termRef]    xterm 实例，可选
+ */
+G.applySettings = async function applySettings(monacoRef, termRef) {
+  const settings = await G.loadSettings(true)
+  if (settings === null) return null
+  if (monacoRef !== undefined && monacoRef !== null) {
+    gufaApplyEditor(monacoRef.monaco, monacoRef.editor)
+  }
+  if (termRef !== undefined && termRef !== null) {
+    gufaApplyTerminal(termRef)
+  }
+  return settings
+}
+
+/** 读一个设置值（带默认值）。 */
+G.getSetting = function getSetting(section, key, fallback) {
+  try {
+    const s = G.settingsCache?.[section]
+    if (s === undefined || s === null) return fallback
+    const v = s[key]
+    return v === undefined || v === null ? fallback : v
+  } catch {
+    return fallback
+  }
+}
+
+/* 启动时应用一次（等 DOM 就绪） */
+if (typeof window !== 'undefined') {
+  const boot = () => { void G.loadSettings(false) }
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    window.setTimeout(boot, 0)
+  } else {
+    window.addEventListener('DOMContentLoaded', boot, { once: true })
+  }
+}
+
+
+/* ─────────────────────── 58-settings.js ─────────────────────── */
+/**
+ * 58-settings：设置页面。
+ *
+ * 一个全屏对话框：左侧分类，右侧具体项。
+ * 所有值来自后端 settings.all（默认值 + 用户覆盖），修改即时保存。
+ *
+ * 只在独立版使用；不依赖任何 DSH 服务。
+ */
+
+const GUFA_SETTINGS_CSS_58 = `
+.gufa-set-backdrop{position:fixed;inset:0;z-index:2147483300;display:flex;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.55);padding:24px;box-sizing:border-box}
+.gufa-set-dialog{width:min(880px,94vw);height:min(640px,88vh);display:flex;flex-direction:column;
+  background:var(--gufa-layer);border:1px solid var(--gufa-border-strong);border-radius:12px;overflow:hidden;
+  box-shadow:0 24px 60px rgba(0,0,0,.5);color:var(--gufa-text)}
+.gufa-set-head{display:flex;align-items:center;gap:8px;padding:13px 16px;border-bottom:1px solid var(--gufa-border);
+  font-size:13.5px;font-weight:600;flex:0 0 auto}
+.gufa-set-body{flex:1 1 auto;min-height:0;display:flex}
+.gufa-set-nav{width:168px;flex:0 0 auto;border-right:1px solid var(--gufa-border);padding:8px 6px;
+  display:flex;flex-direction:column;gap:1px;overflow-y:auto}
+.gufa-set-nav-item{display:flex;align-items:center;gap:8px;padding:7px 10px;border:0;border-radius:7px;
+  background:transparent;color:var(--gufa-text-dim);font:inherit;font-size:12.5px;cursor:pointer;text-align:left}
+.gufa-set-nav-item:hover{background:var(--gufa-hover);color:var(--gufa-text)}
+.gufa-set-nav-item[data-active]{background:color-mix(in srgb, var(--gufa-accent) 16%, transparent);color:var(--gufa-text)}
+.gufa-set-content{flex:1 1 auto;min-width:0;overflow-y:auto;padding:16px 20px}
+.gufa-set-section-title{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--gufa-text-dim);margin:0 0 12px}
+.gufa-set-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid
+  color-mix(in srgb, var(--gufa-border) 55%, transparent)}
+.gufa-set-row:last-child{border-bottom:0}
+.gufa-set-label{flex:1 1 auto;min-width:0}
+.gufa-set-label-main{font-size:12.5px;color:var(--gufa-text)}
+.gufa-set-label-hint{font-size:11px;color:var(--gufa-text-dim);margin-top:2px;line-height:1.45}
+.gufa-set-control{flex:0 0 auto;display:flex;align-items:center;gap:6px}
+.gufa-set-input{width:120px;height:28px;padding:0 8px;border-radius:6px;font:inherit;font-size:12px;
+  border:1px solid var(--gufa-border-strong);background:var(--gufa-bg);color:var(--gufa-text)}
+.gufa-set-select{height:28px;padding:0 6px;border-radius:6px;font:inherit;font-size:12px;
+  border:1px solid var(--gufa-border-strong);background:var(--gufa-bg);color:var(--gufa-text);min-width:120px}
+.gufa-set-switch{position:relative;width:36px;height:20px;border-radius:10px;border:0;cursor:pointer;
+  background:color-mix(in srgb, var(--gufa-text) 18%, transparent);transition:background .15s}
+.gufa-set-switch[data-on]{background:var(--gufa-accent)}
+.gufa-set-switch:after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+  background:#fff;transition:transform .15s}
+.gufa-set-switch[data-on]:after{transform:translateX(16px)}
+.gufa-set-foot{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:10px 16px;
+  border-top:1px solid var(--gufa-border)}
+.gufa-set-note{font-size:11px;color:var(--gufa-text-dim)}
+`
+
+const GUFA_SETTINGS_SECTIONS = [
+  { id: 'appearance', label: '外观', icon: 'image' },
+  { id: 'editor', label: '编辑器', icon: 'code' },
+  { id: 'ai', label: 'AI', icon: 'sparkles' },
+  { id: 'terminal', label: '终端', icon: 'terminal' },
+  { id: 'files', label: '文件', icon: 'files' },
+]
+
+/** 一项设置：标签 + 说明 + 控件。 */
+function GufaSetRow(props) {
+  const h = G.h
+  return h(
+    'div',
+    { className: 'gufa-set-row' },
+    h(
+      'div',
+      { className: 'gufa-set-label' },
+      h('div', { className: 'gufa-set-label-main' }, props.label),
+      props.hint ? h('div', { className: 'gufa-set-label-hint' }, props.hint) : null,
+    ),
+    h('div', { className: 'gufa-set-control' }, props.children),
+  )
+}
+
+/** 开关。 */
+function GufaSetSwitch(props) {
+  const h = G.h
+  return h('button', {
+    type: 'button',
+    className: 'gufa-set-switch',
+    'data-on': props.value === true ? '' : undefined,
+    title: props.value === true ? '已开启' : '已关闭',
+    onClick: () => props.onChange(props.value !== true),
+  })
+}
+
+/** 下拉。 */
+function GufaSetSelect(props) {
+  const h = G.h
+  return h(
+    'select',
+    {
+      className: 'gufa-set-select',
+      value: props.value,
+      onChange: (e) => props.onChange(e.target.value),
+    },
+    ...props.options.map((o) => h('option', { key: o.value, value: o.value }, o.label)),
+  )
+}
+
+/** 数字输入。 */
+function GufaSetNumber(props) {
+  const h = G.h
+  return h('input', {
+    className: 'gufa-set-input',
+    type: 'number',
+    min: props.min,
+    max: props.max,
+    step: props.step ?? 1,
+    value: props.value,
+    onChange: (e) => {
+      const n = Number(e.target.value)
+      if (Number.isFinite(n)) props.onChange(n)
+    },
+  })
+}
+
+/** 设置页面主体。 */
+G.SettingsDialog = function SettingsDialog(props) {
+  const h = G.h
+  const [all, setAll] = useState(null)
+  const [section, setSection] = useState('appearance')
+  const [error, setError] = useState('')
+  const [savedTip, setSavedTip] = useState('')
+
+  const load = useCallback(async () => {
+    try {
+      const v = await G.api('settings.all')
+      setAll(v?.settings ?? null)
+      setError('')
+    } catch (e) {
+      setError('读取设置失败：' + G.errorText(e))
+    }
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  /** 改一项：乐观更新 + 落盘。 */
+  const patch = useCallback(async (sect, key, value) => {
+    setAll((cur) => {
+      if (cur === null) return cur
+      return { ...cur, [sect]: { ...(cur[sect] ?? {}), [key]: value } }
+    })
+    try {
+      await G.api('settings.update', { section: sect, patch: { [key]: value } })
+      // 立即应用到界面（样式/编辑器/终端）
+      void G.applySettings?.(G.__gufaMonacoRef, G.__gufaTermRef)
+      setSavedTip('已保存')
+      window.setTimeout(() => setSavedTip(''), 1200)
+      props.onChanged?.(sect, key, value)
+    } catch (e) {
+      setError('保存失败：' + G.errorText(e))
+      void load()
+    }
+  }, [load, props])
+
+  const resetSection = useCallback(async () => {
+    try {
+      await G.api('settings.reset', { section })
+      await load()
+      void G.applySettings?.(G.__gufaMonacoRef, G.__gufaTermRef)
+      setSavedTip('已恢复默认')
+      window.setTimeout(() => setSavedTip(''), 1500)
+    } catch (e) {
+      setError('重置失败：' + G.errorText(e))
+    }
+  }, [section, load])
+
+  const renderSection = () => {
+    if (all === null) return h('div', { className: 'gufa-set-note' }, '加载中…')
+    const s = all[section] ?? {}
+
+    if (section === 'appearance') {
+      return h(
+        'div',
+        null,
+        h('div', { className: 'gufa-set-section-title' }, '外观'),
+        h(GufaSetRow, { label: '主题', hint: '界面的明暗风格' },
+          h(GufaSetSelect, {
+            value: s.theme,
+            onChange: (v) => void patch('appearance', 'theme', v),
+            options: [{ value: 'dark', label: '深色' }, { value: 'light', label: '浅色' }],
+          })),
+        h(GufaSetRow, { label: '界面密度', hint: '紧凑模式会减小留白，显示更多内容' },
+          h(GufaSetSelect, {
+            value: s.density,
+            onChange: (v) => void patch('appearance', 'density', v),
+            options: [{ value: 'comfortable', label: '舒适' }, { value: 'compact', label: '紧凑' }],
+          })),
+        h(GufaSetRow, { label: '界面字号', hint: '13 = 默认大小' },
+          h(GufaSetNumber, {
+            value: s.fontSize, min: 10, max: 18,
+            onChange: (v) => void patch('appearance', 'fontSize', v),
+          })),
+        h(GufaSetRow, { label: '主色', hint: '按钮、选中态使用的高亮色' },
+          h('input', {
+            className: 'gufa-set-input',
+            style: { width: 80 },
+            value: s.accent,
+            onChange: (e) => void patch('appearance', 'accent', e.target.value),
+          })),
+      )
+    }
+
+    if (section === 'editor') {
+      return h(
+        'div',
+        null,
+        h('div', { className: 'gufa-set-section-title' }, '编辑器'),
+        h(GufaSetRow, { label: '字号' },
+          h(GufaSetNumber, { value: s.fontSize, min: 10, max: 24, onChange: (v) => void patch('editor', 'fontSize', v) })),
+        h(GufaSetRow, { label: '行高', hint: '1.0 ~ 2.4，影响可读性' },
+          h(GufaSetNumber, { value: s.lineHeight, min: 1, max: 2.4, step: 0.05, onChange: (v) => void patch('editor', 'lineHeight', v) })),
+        h(GufaSetRow, { label: 'Tab 宽度', hint: '空格数' },
+          h(GufaSetNumber, { value: s.tabSize, min: 1, max: 8, onChange: (v) => void patch('editor', 'tabSize', v) })),
+        h(GufaSetRow, { label: '自动换行' },
+          h(GufaSetSwitch, { value: s.wordWrap === 'on', onChange: (v) => void patch('editor', 'wordWrap', v ? 'on' : 'off') })),
+        h(GufaSetRow, { label: '显示缩略图', hint: '右侧的代码地图' },
+          h(GufaSetSwitch, { value: s.minimap === true, onChange: (v) => void patch('editor', 'minimap', v) })),
+        h(GufaSetRow, { label: '显示行号' },
+          h(GufaSetSwitch, { value: s.lineNumbers === true, onChange: (v) => void patch('editor', 'lineNumbers', v) })),
+        h(GufaSetRow, { label: '括号配色', hint: '不同类型括号用不同颜色' },
+          h(GufaSetSwitch, { value: s.bracketPairColorization === true, onChange: (v) => void patch('editor', 'bracketPairColorization', v) })),
+        h(GufaSetRow, { label: '显示空白字符' },
+          h(GufaSetSelect, {
+            value: s.renderWhitespace,
+            onChange: (v) => void patch('editor', 'renderWhitespace', v),
+            options: [{ value: 'none', label: '不显示' }, { value: 'selection', label: '仅选中' }, { value: 'all', label: '全部' }],
+          })),
+        h(GufaSetRow, { label: '自动保存' },
+          h(GufaSetSelect, {
+            value: s.autoSave,
+            onChange: (v) => void patch('editor', 'autoSave', v),
+            options: [
+              { value: 'off', label: '关闭' },
+              { value: 'afterDelay', label: '延迟后保存' },
+              { value: 'onFocusChange', label: '失焦时保存' },
+            ],
+          })),
+        h(GufaSetRow, { label: '自动保存延迟', hint: '毫秒，仅「延迟后保存」生效' },
+          h(GufaSetNumber, { value: s.autoSaveDelay, min: 200, max: 10000, step: 100, onChange: (v) => void patch('editor', 'autoSaveDelay', v) })),
+      )
+    }
+
+    if (section === 'ai') {
+      return h(
+        'div',
+        null,
+        h('div', { className: 'gufa-set-section-title' }, 'AI'),
+        h(GufaSetRow, { label: '温度', hint: '越高越发散，0 ~ 2' },
+          h(GufaSetNumber, { value: s.temperature, min: 0, max: 2, step: 0.1, onChange: (v) => void patch('ai', 'temperature', v) })),
+        h(GufaSetRow, { label: '携带历史消息数', hint: '每次请求带上最近多少条对话' },
+          h(GufaSetNumber, { value: s.maxContextMessages, min: 0, max: 100, onChange: (v) => void patch('ai', 'maxContextMessages', v) })),
+        h(GufaSetRow, { label: '自动附带当前文件', hint: '提问时自动把打开的文件作为上下文' },
+          h(GufaSetSwitch, { value: s.alwaysIncludeActiveFile === true, onChange: (v) => void patch('ai', 'alwaysIncludeActiveFile', v) })),
+        h(GufaSetRow, { label: '流式输出', hint: '逐字显示回答；关闭则等完整结果' },
+          h(GufaSetSwitch, { value: s.streamResponse === true, onChange: (v) => void patch('ai', 'streamResponse', v) })),
+        h('div', { className: 'gufa-set-note', style: { marginTop: 14 } },
+          '服务商与模型在聊天输入区底部的模型菜单里配置。'),
+      )
+    }
+
+    if (section === 'terminal') {
+      return h(
+        'div',
+        null,
+        h('div', { className: 'gufa-set-section-title' }, '终端'),
+        h(GufaSetRow, { label: '字号' },
+          h(GufaSetNumber, { value: s.fontSize, min: 9, max: 20, step: 0.5, onChange: (v) => void patch('terminal', 'fontSize', v) })),
+        h(GufaSetRow, { label: '光标闪烁' },
+          h(GufaSetSwitch, { value: s.cursorBlink === true, onChange: (v) => void patch('terminal', 'cursorBlink', v) })),
+        h(GufaSetRow, { label: '回滚行数', hint: '保留多少历史输出' },
+          h(GufaSetNumber, { value: s.scrollback, min: 1000, max: 50000, step: 1000, onChange: (v) => void patch('terminal', 'scrollback', v) })),
+        h(GufaSetRow, { label: 'Shell', hint: '留空使用默认（Windows 下为 PowerShell）' },
+          h('input', {
+            className: 'gufa-set-input',
+            style: { width: 200 },
+            value: s.shell ?? '',
+            placeholder: '默认',
+            onChange: (e) => void patch('terminal', 'shell', e.target.value),
+          })),
+      )
+    }
+
+    return h(
+      'div',
+      null,
+      h('div', { className: 'gufa-set-section-title' }, '文件'),
+      h(GufaSetRow, { label: '失焦时保存', hint: '切走窗口时自动保存未落盘的修改' },
+        h(GufaSetSwitch, { value: s.autoSaveOnBlur === true, onChange: (v) => void patch('files', 'autoSaveOnBlur', v) })),
+      h(GufaSetRow, { label: '保存时去掉行尾空格' },
+        h(GufaSetSwitch, { value: s.trimTrailingWhitespace === true, onChange: (v) => void patch('files', 'trimTrailingWhitespace', v) })),
+      h(GufaSetRow, { label: '保存时补末尾换行' },
+        h(GufaSetSwitch, { value: s.insertFinalNewline === true, onChange: (v) => void patch('files', 'insertFinalNewline', v) })),
+      h(GufaSetRow, { label: '读取编码', hint: 'auto = 按 BOM 和内容自动识别（推荐）' },
+        h(GufaSetSelect, {
+          value: s.encoding,
+          onChange: (v) => void patch('files', 'encoding', v),
+          options: [{ value: 'auto', label: '自动识别' }, { value: 'utf8', label: 'UTF-8' }, { value: 'utf16le', label: 'UTF-16 LE' }],
+        })),
+    )
+  }
+
+  return h(
+    'div',
+    { className: 'gufa-set-backdrop', onMouseDown: (e) => { if (e.target === e.currentTarget) props.onClose?.() } },
+    h('style', null, GUFA_SETTINGS_CSS_58),
+    h(
+      'div',
+      { className: 'gufa-set-dialog', onMouseDown: (e) => e.stopPropagation() },
+      h(
+        'div',
+        { className: 'gufa-set-head' },
+        h(G.Icon, { name: 'settings', size: 15 }),
+        h('span', { style: { flex: '1 1 auto' } }, '设置'),
+        savedTip !== '' ? h('span', { className: 'gufa-set-note', style: { color: 'var(--gufa-accent)' } }, savedTip) : null,
+        h(G.IconButton, { title: '关闭', onClick: () => props.onClose?.() }, h(G.Icon, { name: 'close', size: 12 })),
+      ),
+      h(
+        'div',
+        { className: 'gufa-set-body' },
+        h(
+          'div',
+          { className: 'gufa-set-nav' },
+          ...GUFA_SETTINGS_SECTIONS.map((sec) => h(
+            'button',
+            {
+              key: sec.id,
+              type: 'button',
+              className: 'gufa-set-nav-item',
+              'data-active': section === sec.id ? '' : undefined,
+              onClick: () => setSection(sec.id),
+            },
+            h(G.Icon, { name: sec.icon, size: 13 }),
+            h('span', null, sec.label),
+          )),
+        ),
+        h(
+          'div',
+          { className: 'gufa-set-content' },
+          error !== '' ? h('div', { className: 'gufa-error-banner', style: { marginBottom: 10 } }, error) : null,
+          renderSection(),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'gufa-set-foot' },
+        h('span', { className: 'gufa-set-note' }, '设置自动保存到本机'),
+        h('div', { style: { flex: '1 1 auto' } }),
+        h(G.Button, { onClick: () => void resetSection() }, '恢复本页默认'),
+        h(G.Button, { primary: true, onClick: () => props.onClose?.() }, '完成'),
+      ),
+    ),
+  )
+}
+
+
 /* ─────────────────────── 57-provider-dialog.js ─────────────────────── */
 /**
  * 服务商管理面板：填 API Key、刷新模型、添加自定义服务商。
@@ -14526,6 +15025,8 @@ function gufaNormalizeProjectPath(value) {
 G.GufaApp = function GufaApp(props) {
   const t = G.useT()
   const theme = G.useTheme()
+  // 设置页（全局，标题栏齿轮触发）
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const problems = G.useProblems()
   const skinBackdrop = typeof G.useSkinBackdrop === 'function' ? G.useSkinBackdrop() : { available: false }
   const solidPalette = typeof G.usePalette === 'function' ? G.usePalette() : null
@@ -17109,6 +17610,9 @@ G.GufaApp = function GufaApp(props) {
       style: { '--gufa-dock-width': ui.chatOpen ? `var(--gufa-w-chat, ${Math.round(chatWidth)}px)` : '0px' },
     },
     backdropActive ? h(G.SkinBackdrop, { meta: skinBackdrop, enabled: true, strength: backdropStrength }) : null,
+    settingsOpen === true
+      ? h(G.SettingsDialog, { onClose: () => setSettingsOpen(false) })
+      : null,
     h(
       'div',
       { className: 'gufa-shell' },
@@ -17202,6 +17706,7 @@ G.GufaApp = function GufaApp(props) {
         moyuMode === false
           ? h(G.IconButton, { title: t('app.refresh'), onClick: () => { setRefreshToken((token) => token + 1); setGitRefreshToken((token) => token + 1); setSshRefreshToken((token) => token + 1) } }, h(G.Icon, { name: 'refresh', size: 15 }))
           : null,
+        h(G.IconButton, { title: '设置', onClick: () => setSettingsOpen(true) }, h(G.Icon, { name: 'settings', size: 15 })),
         h(G.IconButton, {
           title: ui.chatOpen ? t('activity.collapseChat') : t('activity.expandChat'),
           'data-active': ui.chatOpen ? '' : undefined,

@@ -18852,6 +18852,7 @@ var require_lib2 = __commonJS(function(exports2, module2) {
 var exports_helpers_entry = {};
 __export(exports_helpers_entry, {
   ProviderStore: () => ProviderStore,
+  SettingsStore: () => SettingsStore,
   SshStore: () => SshStore,
   bridge: () => exports_opencode_bridge,
   server: () => exports_server
@@ -19918,6 +19919,75 @@ function registerProviderRoutes(api, state) {
   });
 }
 
+// src/routes-settings.js
+function httpError3(status, message, code) {
+  const e = new Error(message);
+  e.status = status;
+  e.code = code ?? "ERROR";
+  return e;
+}
+function registerSettingsRoutes(api, state) {
+  const { method } = api;
+  const store = () => state.settingsStore;
+  method("settings.all", async () => {
+    const s = store();
+    if (s === null || s === undefined)
+      throw httpError3(500, "设置存储未初始化", "NO_STORE");
+    return { settings: s.all() };
+  });
+  method("settings.get", async (body) => {
+    const s = store();
+    if (s === null || s === undefined)
+      throw httpError3(500, "设置存储未初始化", "NO_STORE");
+    const section = typeof body?.section === "string" ? body.section : "";
+    if (section === "")
+      return { settings: s.all() };
+    const value = s.get(section);
+    if (value === null)
+      throw httpError3(404, "未知的设置分组：" + section, "NO_SECTION");
+    return { section, values: value };
+  });
+  method("settings.update", async (body) => {
+    const s = store();
+    if (s === null || s === undefined)
+      throw httpError3(500, "设置存储未初始化", "NO_STORE");
+    const section = typeof body?.section === "string" ? body.section : "";
+    const patch = body?.patch !== null && typeof body?.patch === "object" ? body.patch : null;
+    if (section === "")
+      throw httpError3(400, "缺少 section", "BAD_INPUT");
+    if (patch === null)
+      throw httpError3(400, "缺少 patch", "BAD_INPUT");
+    try {
+      return s.update(section, patch);
+    } catch (error) {
+      throw httpError3(400, String(error?.message ?? error), "BAD_INPUT");
+    }
+  });
+  method("settings.reset", async (body) => {
+    const s = store();
+    if (s === null || s === undefined)
+      throw httpError3(500, "设置存储未初始化", "NO_STORE");
+    const section = typeof body?.section === "string" ? body.section : "";
+    return s.reset(section);
+  });
+  method("settings.export", async () => {
+    const s = store();
+    if (s === null || s === undefined)
+      throw httpError3(500, "设置存储未初始化", "NO_STORE");
+    return s.exportAll();
+  });
+  method("settings.import", async (body) => {
+    const s = store();
+    if (s === null || s === undefined)
+      throw httpError3(500, "设置存储未初始化", "NO_STORE");
+    try {
+      return s.importAll(body?.payload ?? body);
+    } catch (error) {
+      throw httpError3(400, String(error?.message ?? error), "BAD_INPUT");
+    }
+  });
+}
+
 // src/routes-rest.js
 var import_promises2 = require("node:fs/promises");
 var import_node_fs4 = require("node:fs");
@@ -20217,7 +20287,7 @@ ${ctxSel.content}
     close();
   });
 }
-function httpError3(status, message, code) {
+function httpError4(status, message, code) {
   const e = new Error(message);
   e.status = status;
   e.code = code ?? "ERROR";
@@ -20249,13 +20319,13 @@ function registerProjectRoutes({ method }, state) {
   method("project.open", async (body) => {
     const p = typeof body?.path === "string" ? body.path : "";
     if (p === "")
-      throw httpError3(400, "缺少 path", "BAD_INPUT");
+      throw httpError4(400, "缺少 path", "BAD_INPUT");
     const abs = import_node_path4.resolve(toNativePath2(p));
     if (!import_node_fs4.existsSync(abs))
-      throw httpError3(404, "目录不存在：" + p, "ENOENT");
+      throw httpError4(404, "目录不存在：" + p, "ENOENT");
     const st = await import_promises2.stat(abs);
     if (!st.isDirectory())
-      throw httpError3(400, "不是目录：" + p, "ENOTDIR");
+      throw httpError4(400, "不是目录：" + p, "ENOTDIR");
     state.root = abs;
     const recents = (state.recentRoots ?? []).filter((x) => import_node_path4.resolve(x) !== abs);
     recents.unshift(abs);
@@ -20268,12 +20338,12 @@ function registerProjectRoutes({ method }, state) {
     const parent = typeof body?.parent === "string" ? body.parent : "";
     const name = typeof body?.name === "string" ? body.name : "";
     if (parent === "" || name === "")
-      throw httpError3(400, "缺少 parent 或 name", "BAD_INPUT");
+      throw httpError4(400, "缺少 parent 或 name", "BAD_INPUT");
     if (/[\\/:*?"<>|]/.test(name))
-      throw httpError3(400, '名称不能包含 \\ / : * ? " < > |', "BAD_NAME");
+      throw httpError4(400, '名称不能包含 \\ / : * ? " < > |', "BAD_NAME");
     const abs = import_node_path4.resolve(parent, name);
     if (import_node_fs4.existsSync(abs))
-      throw httpError3(409, "已存在：" + abs, "EEXIST");
+      throw httpError4(409, "已存在：" + abs, "EEXIST");
     await import_promises2.mkdir(abs, { recursive: true });
     state.root = abs;
     const probe = await runCmd2("git", ["rev-parse", "--is-inside-work-tree"], abs);
@@ -20408,7 +20478,7 @@ function registerGitRoutes2({ method }, state) {
       return { ok: true, staged: [] };
     const r = await git(["add", "--", ...paths]);
     if (r.code !== 0)
-      throw httpError3(500, r.err || "git add 失败", "GIT_FAIL");
+      throw httpError4(500, r.err || "git add 失败", "GIT_FAIL");
     return { ok: true, staged: paths };
   });
   method("git.unstage", async (body) => {
@@ -20419,32 +20489,32 @@ function registerGitRoutes2({ method }, state) {
     if (r.code !== 0) {
       const r2 = await git(["rm", "--cached", "-r", "--", ...paths]);
       if (r2.code !== 0)
-        throw httpError3(500, r2.err || "git unstage 失败", "GIT_FAIL");
+        throw httpError4(500, r2.err || "git unstage 失败", "GIT_FAIL");
     }
     return { ok: true, unstaged: paths };
   });
   method("git.commit", async (body) => {
     const message = typeof body?.message === "string" ? body.message : "";
     if (message.trim() === "")
-      throw httpError3(400, "提交信息不能为空", "EMPTY_MESSAGE");
+      throw httpError4(400, "提交信息不能为空", "EMPTY_MESSAGE");
     const r = await git(["commit", "-m", message]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
     return { ok: true, output: r.out.trim() };
   });
   method("git.commitFiles", async (body) => {
     const message = typeof body?.message === "string" ? body.message : "";
     const paths = Array.isArray(body?.paths) ? body.paths : [];
     if (message.trim() === "")
-      throw httpError3(400, "提交信息不能为空", "EMPTY_MESSAGE");
+      throw httpError4(400, "提交信息不能为空", "EMPTY_MESSAGE");
     if (paths.length > 0) {
       const add = await git(["add", "--", ...paths]);
       if (add.code !== 0)
-        throw httpError3(500, add.err || "git add 失败", "GIT_FAIL");
+        throw httpError4(500, add.err || "git add 失败", "GIT_FAIL");
     }
     const r = await git(["commit", "-m", message, "--", ...paths]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
     return { ok: true, output: r.out.trim() };
   });
   method("git.discard", async (body) => {
@@ -20459,7 +20529,7 @@ function registerGitRoutes2({ method }, state) {
     if (tk.length > 0) {
       const r = await git(["checkout", "HEAD", "--", ...tk]);
       if (r.code !== 0)
-        throw httpError3(500, r.err || "git checkout 失败", "GIT_FAIL");
+        throw httpError4(500, r.err || "git checkout 失败", "GIT_FAIL");
     }
     for (const p of un) {
       try {
@@ -20472,7 +20542,7 @@ function registerGitRoutes2({ method }, state) {
     await git(["checkout", "--", "."]);
     const r = await git(["clean", "-fd"]);
     if (r.code !== 0)
-      throw httpError3(500, r.err || "git clean 失败", "GIT_FAIL");
+      throw httpError4(500, r.err || "git clean 失败", "GIT_FAIL");
     return { ok: true };
   });
   method("git.branches", async () => {
@@ -20489,35 +20559,35 @@ function registerGitRoutes2({ method }, state) {
   method("git.checkout", async (body) => {
     const name = typeof body?.branch === "string" ? body.branch : "";
     if (name === "")
-      throw httpError3(400, "缺少 branch", "BAD_INPUT");
+      throw httpError4(400, "缺少 branch", "BAD_INPUT");
     const r = await git(["checkout", name]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true };
   });
   method("git.createBranch", async (body) => {
     const name = typeof body?.name === "string" ? body.name : "";
     if (name === "")
-      throw httpError3(400, "缺少 name", "BAD_INPUT");
+      throw httpError4(400, "缺少 name", "BAD_INPUT");
     const r = await git(["checkout", "-b", name]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true };
   });
   method("git.show", async (body) => {
     const p = typeof body?.path === "string" ? body.path : "";
     const ref = typeof body?.ref === "string" && body.ref !== "" ? body.ref : "HEAD";
     if (p === "")
-      throw httpError3(400, "缺少 path", "BAD_INPUT");
+      throw httpError4(400, "缺少 path", "BAD_INPUT");
     const r = await git(["show", `${ref}:${p}`]);
     if (r.code !== 0)
-      throw httpError3(404, (r.err || "取不到该版本").trim(), "GIT_SHOW_FAIL");
+      throw httpError4(404, (r.err || "取不到该版本").trim(), "GIT_SHOW_FAIL");
     return { content: r.out };
   });
   method("git.fileVersion", async (body) => {
     const p = typeof body?.path === "string" ? body.path : "";
     if (p === "")
-      throw httpError3(400, "缺少 path", "BAD_INPUT");
+      throw httpError4(400, "缺少 path", "BAD_INPUT");
     const r = await git(["log", "--format=%H%x09%at%x09%s", "-n", "30", "--", p]);
     if (r.code !== 0)
       return { versions: [] };
@@ -20550,25 +20620,25 @@ function registerGitRoutes2({ method }, state) {
   method("git.fetch", async () => {
     const r = await git(["fetch", "--all", "--prune"]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true, output: (r.out + r.err).trim() };
   });
   method("git.pull", async () => {
     const r = await git(["pull", "--ff-only"]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true, output: (r.out + r.err).trim() };
   });
   method("git.push", async () => {
     const r = await git(["push"]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true, output: (r.out + r.err).trim() };
   });
   method("git.undoLastCommit", async () => {
     const r = await git(["reset", "--soft", "HEAD~1"]);
     if (r.code !== 0)
-      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError4(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true };
   });
 }
@@ -20635,11 +20705,11 @@ function registerTerminalRoutes({ method }, state) {
     const data = typeof body?.data === "string" ? body.data : "";
     const t = sessions.get(id);
     if (t === undefined)
-      throw httpError3(404, "终端不存在", "ENOENT");
+      throw httpError4(404, "终端不存在", "ENOENT");
     if (t.ssh !== undefined && t.ssh !== null) {
       const ok = t.ssh.write(data);
       if (!ok)
-        throw httpError3(409, "SSH 会话尚未就绪", "SSH_NOT_READY");
+        throw httpError4(409, "SSH 会话尚未就绪", "SSH_NOT_READY");
       return { ok: true, kind: "ssh" };
     }
     t.proc.stdin?.write(data);
@@ -20697,7 +20767,7 @@ function registerMiscRoutes({ method }, state) {
   method("dev.log", async () => ({ ok: true }));
   method("dev.version", async () => ({ version: "0.1.0", standalone: true }));
   const floatUnsupported = async () => {
-    throw httpError3(501, "独立版不支持摸鱼模式", "UNSUPPORTED");
+    throw httpError4(501, "独立版不支持摸鱼模式", "UNSUPPORTED");
   };
   method("float.status", async () => ({ active: false, supported: false }));
   method("float.getPrefs", async () => ({ alpha: 1, supported: false }));
@@ -20712,26 +20782,26 @@ function registerMiscRoutes({ method }, state) {
   method("float.saveExitState", async () => ({ ok: true }));
   method("float.consumeExitState", async () => ({ state: null }));
   method("app.newWindow", async () => {
-    throw httpError3(501, "独立版只支持单窗口", "UNSUPPORTED");
+    throw httpError4(501, "独立版只支持单窗口", "UNSUPPORTED");
   });
   method("ssh.hosts", async () => {
     try {
       return { hosts: state.sshStore.list() };
     } catch (error) {
-      throw httpError3(500, "读取 SSH 主机失败：" + String(error?.message ?? error), "SSH_STORE");
+      throw httpError4(500, "读取 SSH 主机失败：" + String(error?.message ?? error), "SSH_STORE");
     }
   });
   method("ssh.save", async (body) => {
     try {
       return state.sshStore.upsert(body ?? {});
     } catch (error) {
-      throw httpError3(400, String(error?.message ?? error), "SSH_SAVE");
+      throw httpError4(400, String(error?.message ?? error), "SSH_SAVE");
     }
   });
   method("ssh.remove", async (body) => {
     const alias = typeof body?.alias === "string" ? body.alias : "";
     if (alias === "")
-      throw httpError3(400, "缺少 alias", "BAD_INPUT");
+      throw httpError4(400, "缺少 alias", "BAD_INPUT");
     return state.sshStore.remove(alias);
   });
   method("ssh.connect", async (body) => {
@@ -20739,7 +20809,7 @@ function registerMiscRoutes({ method }, state) {
     const saved = alias !== "" ? state.sshStore.credentials(alias) : null;
     const host = saved?.host ?? (typeof body?.host === "string" ? body.host : "");
     if (host === "")
-      throw httpError3(400, "缺少主机：请提供 alias 或 host", "BAD_INPUT");
+      throw httpError4(400, "缺少主机：请提供 alias 或 host", "BAD_INPUT");
     const session = new SshSession({ alias: alias !== "" ? alias : host, host });
     state.sshSessions.set(session.id, session);
     state.terminals.set(session.id, session.term);
@@ -20758,7 +20828,7 @@ function registerMiscRoutes({ method }, state) {
     } catch (error) {
       state.sshSessions.delete(session.id);
       state.terminals.delete(session.id);
-      throw httpError3(502, `连接 ${host} 失败：${String(error?.message ?? error)}`, "SSH_CONNECT");
+      throw httpError4(502, `连接 ${host} 失败：${String(error?.message ?? error)}`, "SSH_CONNECT");
     }
     return { id: session.id, host, alias: session.info.alias };
   });
@@ -20824,7 +20894,8 @@ function createApp(options = {}) {
     tickets: new Map,
     sshSessions: new Map,
     sshStore: options.sshStore ?? null,
-    providerStore: options.providerStore ?? null
+    providerStore: options.providerStore ?? null,
+    settingsStore: options.settingsStore ?? null
   };
   const routes = new Map;
   const streams = new Map;
@@ -20855,6 +20926,7 @@ function registerCoreRoutes(api, state) {
   registerMiscRoutes(api, state);
   registerTerminalRoutes(api, state);
   registerProviderRoutes(api, state);
+  registerSettingsRoutes(api, state);
 }
 function registerGitRoutes(api, state) {
   registerGitRoutes2(api, state);
@@ -21727,4 +21799,142 @@ function maskKey(key) {
   if (key.length <= 8)
     return "••••";
   return `${key.slice(0, 4)}${"•".repeat(Math.min(12, key.length - 8))}${key.slice(-4)}`;
+}
+// src/settings.js
+var import_node_fs8 = require("node:fs");
+var import_node_path8 = require("node:path");
+var DEFAULT_SETTINGS = {
+  appearance: {
+    theme: "dark",
+    accent: "#c0392b",
+    density: "comfortable",
+    fontSize: 13
+  },
+  editor: {
+    fontSize: 13,
+    lineHeight: 1.55,
+    tabSize: 2,
+    wordWrap: "off",
+    minimap: true,
+    lineNumbers: true,
+    autoSave: "off",
+    autoSaveDelay: 1000,
+    bracketPairColorization: true,
+    renderWhitespace: "none"
+  },
+  ai: {
+    temperature: 0.7,
+    maxContextMessages: 30,
+    alwaysIncludeActiveFile: false,
+    streamResponse: true
+  },
+  terminal: {
+    fontSize: 12.5,
+    cursorBlink: true,
+    scrollback: 5000,
+    shell: ""
+  },
+  files: {
+    autoSaveOnBlur: false,
+    trimTrailingWhitespace: false,
+    insertFinalNewline: false,
+    encoding: "auto"
+  }
+};
+function deepMerge(base, patch) {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch))
+    return patch ?? base;
+  const out = { ...base };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v !== null && typeof v === "object" && !Array.isArray(v) && base !== null && typeof base === "object" && base[k] !== null && typeof base[k] === "object") {
+      out[k] = deepMerge(base[k], v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+class SettingsStore {
+  constructor(dataDir) {
+    this.dir = dataDir;
+    this.file = import_node_path8.join(dataDir, "settings.json");
+    this.user = {};
+    this.load();
+  }
+  load() {
+    try {
+      if (!import_node_fs8.existsSync(this.dir))
+        import_node_fs8.mkdirSync(this.dir, { recursive: true });
+      if (import_node_fs8.existsSync(this.file)) {
+        const raw = JSON.parse(import_node_fs8.readFileSync(this.file, "utf-8"));
+        this.user = raw !== null && typeof raw === "object" ? raw : {};
+      }
+    } catch {
+      this.user = {};
+    }
+  }
+  save() {
+    try {
+      if (!import_node_fs8.existsSync(this.dir))
+        import_node_fs8.mkdirSync(this.dir, { recursive: true });
+      import_node_fs8.writeFileSync(this.file, JSON.stringify(this.user, null, 2), "utf-8");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  all() {
+    return deepMerge(DEFAULT_SETTINGS, this.user);
+  }
+  get(section) {
+    const merged = this.all();
+    return merged[section] ?? null;
+  }
+  update(section, patch) {
+    if (typeof section !== "string" || section === "")
+      throw new Error("缺少 section");
+    if (patch === null || typeof patch !== "object")
+      throw new Error("参数无效");
+    const allowed = DEFAULT_SETTINGS[section];
+    if (allowed === undefined)
+      throw new Error("未知的设置分组：" + section);
+    const next = { ...this.user[section] ?? {} };
+    for (const [k, v] of Object.entries(patch)) {
+      if (!(k in allowed))
+        continue;
+      if (typeof allowed[k] !== typeof v && !(allowed[k] === null))
+        continue;
+      next[k] = v;
+    }
+    this.user[section] = next;
+    const ok = this.save();
+    return { ok, section, values: deepMerge(allowed, next) };
+  }
+  reset(section) {
+    if (typeof section === "string" && section !== "") {
+      delete this.user[section];
+      this.save();
+      return { ok: true, section };
+    }
+    this.user = {};
+    this.save();
+    return { ok: true, all: true };
+  }
+  exportAll() {
+    return { version: 1, settings: this.all() };
+  }
+  importAll(payload) {
+    if (payload === null || typeof payload !== "object")
+      throw new Error("无效的设置数据");
+    const src = payload.settings !== null && typeof payload.settings === "object" ? payload.settings : payload;
+    this.user = {};
+    for (const section of Object.keys(DEFAULT_SETTINGS)) {
+      if (src[section] !== null && typeof src[section] === "object") {
+        this.user[section] = src[section];
+      }
+    }
+    this.save();
+    return { ok: true };
+  }
 }

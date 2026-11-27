@@ -44,9 +44,9 @@ for (const sw of ['disable-gpu', 'disable-gpu-compositing', 'disable-software-ra
 }
 logLine('commandLine switches appended')
 
-let bridge, server, SshStore, ProviderStore
+let bridge, server, SshStore, ProviderStore, SettingsStore
 try {
-  ({ bridge, server, SshStore, ProviderStore } = require('./helpers.cjs'))
+  ({ bridge, server, SshStore, ProviderStore, SettingsStore } = require('./helpers.cjs'))
   logLine('helpers.cjs loaded')
 } catch (e) {
   logLine('FATAL require helpers.cjs: ' + (e && e.stack ? e.stack : e))
@@ -170,8 +170,9 @@ async function boot() {
   // 独立版自带 SSH 主机存储（不读系统 ~/.ssh/config）
   const sshStore = new SshStore(stateDir)
   const providerStore = new ProviderStore(stateDir)
+  const settingsStore = new SettingsStore(stateDir)
 
-  const { api, state } = server.createApp({ root: path.resolve(startRoot), embeddedConfig, sshStore, providerStore })
+  const { api, state } = server.createApp({ root: path.resolve(startRoot), embeddedConfig, sshStore, providerStore, settingsStore })
   logLine('createApp OK root=' + state.root)
 
   // 前端每次 project.open 成功后就记下来，供下次启动恢复

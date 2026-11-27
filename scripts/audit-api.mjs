@@ -135,6 +135,9 @@ const KEPT_ON_PURPOSE = new Map([
   ['git.diff', 'Git 面板未直接调用，但排障时有用；保留'],
   ['providers.models', '给外部脚本/未来界面用'],
   ['ssh.sessions', 'SSH 会话排障'],
+  ['settings.export', '设置导出/迁移，暂无界面入口'],
+  ['settings.import', '设置导入/迁移，暂无界面入口'],
+  ['settings.get', '前端用 settings.all，单组读取留给外部'],
 ])
 
 const unused = unusedRaw.filter((k) => !KEPT_ON_PURPOSE.has(k) && !INDIRECT.has(k))

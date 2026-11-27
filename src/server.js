@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process'
 
 import { registerFsRoutes } from './routes-fs.js'
 import { registerProviderRoutes } from './routes-providers.js'
+import { registerSettingsRoutes } from './routes-settings.js'
 import {
   registerProjectRoutes,
   registerGitRoutes2,
@@ -40,6 +41,7 @@ export function createApp(options = {}) {
     // 独立版自带 SSH 主机存储，不读系统 ~/.ssh/config
     sshStore: options.sshStore ?? null,
     providerStore: options.providerStore ?? null,
+    settingsStore: options.settingsStore ?? null,
   }
 
   const routes = new Map()
@@ -92,6 +94,7 @@ export function registerCoreRoutes(api, state) {
   registerMiscRoutes(api, state)
   registerTerminalRoutes(api, state)
   registerProviderRoutes(api, state)
+  registerSettingsRoutes(api, state)
 }
 
 /* ── git ───────────────────────────────────────────────────────────────── */
