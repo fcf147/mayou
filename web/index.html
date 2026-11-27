@@ -194,6 +194,12 @@
 
   /* 用量环：上限未知时只显淡色轨道 */
   .gufa-bar-ring[data-unknown] .gufa-bar-ring-fill { display: none; }
+
+  /* 模型按钮：长名字截断，不撑破状态栏 */
+  .gufa-chat-bar .gufa-bar-btn { min-width: 0; }
+  .gufa-chat-bar .gufa-bar-btn > span {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  }
 </style>
 </head>
 <body data-ds-dark-theme="1">

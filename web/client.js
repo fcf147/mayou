@@ -7831,62 +7831,6 @@ G.ChatPanel = function ChatPanel(props) {
     h(
       'div',
       { className: 'gufa-chat-composer' },
-      h(
-        'div',
-        { className: 'gufa-chat-context' },
-        h('span', { className: 'gufa-chat-context-label' }, t('chat.contextLabel')),
-        activeFile !== null
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'gufa-chat-chip',
-                'data-on': attachFile ? '' : undefined,
-                title: `${t('chat.ctxFile')}：${activeFile.path ?? ''}${attachFile ? '' : `（${t('chat.attachFile')}）`}`,
-                onClick: () => setAttachFile((value) => !value),
-              },
-              h(G.Icon, { name: 'file', size: 11 }),
-              h('span', { className: 'gufa-chat-chip-text' }, G.basename(activeFile.path)),
-            )
-          : null,
-        selection !== null
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'gufa-chat-chip',
-                'data-on': attachSelection ? '' : undefined,
-                title: `${t('chat.ctxSelection')}${selection.path ? `：${selection.path}` : ''}`,
-                onClick: () => setAttachSelection((value) => !value),
-              },
-              h(G.Icon, { name: 'code', size: 11 }),
-              h('span', { className: 'gufa-chat-chip-text' },
-                selection.line === undefined || selection.line === null
-                  ? t('chat.ctxSelection')
-                  : `${t('chat.ctxSelection')} · ${selection.line}`,
-              ),
-            )
-          : null,
-        activeFile === null && selection === null
-          ? h('span', { className: 'gufa-chat-context-hint' }, GUFA_CHAT_LABELS.openFileHint)
-          : null,
-      ),
-      h(
-        'div',
-        { className: 'gufa-chat-quick' },
-        quickActions.map((action) => h(
-          'button',
-          {
-            key: action.key,
-            type: 'button',
-            className: 'gufa-chat-quick-btn',
-            disabled: !hasEditorContext || streaming,
-            title: hasEditorContext ? action.label : GUFA_CHAT_LABELS.openFileHint,
-            onClick: () => sendMessage(action.prompt),
-          },
-          action.label,
-        )),
-      ),
       notice !== ''
         ? h(
             'div',
@@ -7926,7 +7870,9 @@ G.ChatPanel = function ChatPanel(props) {
           canSend: input.trim() !== '',
           onSend: () => sendMessage(),
           onStop: stopStream,
-          modelLabel: modelText,
+          // 只显示模型名；服务商放到 title 里，避免状态栏被长名字撑开挡住右侧内容
+          modelLabel: info.modelId || info.model || '模型',
+          modelTitle: info.provider !== '' ? `${info.provider} · ${info.modelId || info.model}` : '',
           usage: gufaRealUsage(tokenUsage, info.contextLimit),
           renderModelMenu: ({ close }) => h(
             'div',
@@ -8346,12 +8292,19 @@ G.ChatBar = function ChatBar(props) {
     /* ── 右：模型 ── */
     h(
       'div',
-      { style: { position: 'relative' } },
+      { style: { position: 'relative', minWidth: 0 } },
       h(
         'button',
-        { type: 'button', className: 'gufa-bar-btn', title: '选择模型 / 服务商', onClick: toggle('model') },
+        {
+          type: 'button',
+          className: 'gufa-bar-btn',
+          title: props.modelTitle || '选择模型 / 服务商',
+          style: { maxWidth: 150, minWidth: 0 },
+          onClick: toggle('model'),
+        },
         h(G.Icon, { name: 'sparkles', size: 13 }),
-        h('span', null, props.modelLabel || '模型'),
+        h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } },
+          props.modelLabel || '模型'),
       ),
       pop === 'model' ? props.renderModelMenu?.({ close: () => setPop(null) }) : null,
     ),
