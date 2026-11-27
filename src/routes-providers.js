@@ -94,19 +94,43 @@ export function registerProviderRoutes(api, state) {
     }
 
     let ids = []
+    // 模型 → 上下文上限。不同服务商对同一模型给的上限可能不同，
+    // 所以按「服务商 + 模型」存，不按模型名全局存。
+    let limits = {}
     try {
       const json = JSON.parse(text)
-      // OpenAI: { data: [{ id }] } / Anthropic: { data: [{ id }] } / 也有直接数组
+      // OpenAI: { data: [{ id, limit: { context } }] } / Anthropic 类似 / 也有直接数组
       const arr = Array.isArray(json) ? json : (Array.isArray(json?.data) ? json.data : [])
-      ids = arr.map((m) => (typeof m === 'string' ? m : m?.id)).filter((x) => typeof x === 'string' && x !== '')
+      for (const item of arr) {
+        if (typeof item === 'string') { ids.push(item); continue }
+        const id = typeof item?.id === 'string' ? item.id : ''
+        if (id === '') continue
+        ids.push(id)
+        // 各家字段名略有差异，按优先级取
+        const ctx = Number(
+          item?.limit?.context
+          ?? item?.context_length
+          ?? item?.max_context_length
+          ?? item?.context_window
+          ?? item?.top_provider?.context_length
+          ?? 0,
+        )
+        if (Number.isFinite(ctx) && ctx > 0) limits[id] = ctx
+      }
     } catch {
       throw httpError(502, '模型列表不是合法 JSON', 'REFRESH_PARSE')
     }
 
     if (ids.length === 0) throw httpError(502, '服务商没有返回任何模型', 'EMPTY_MODELS')
     ids.sort()
-    s.upsert(id, { models: ids })
-    return { id, count: ids.length, models: ids }
+    s.upsert(id, { models: ids, modelLimits: limits })
+    return {
+      id,
+      count: ids.length,
+      models: ids,
+      // 有多少个模型拿到了真实上限，便于界面提示覆盖率
+      limitsKnown: Object.keys(limits).length,
+    }
   })
 
   method('providers.setCurrent', async (body) => {

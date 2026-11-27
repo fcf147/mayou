@@ -187,7 +187,23 @@ export function registerOpencodeRoutes(api, state, bridge) {
   registerChatRoutes(api, state, bridge)
   method('opencode.info', async () => {
     const found = bridge.findOpencodeBin()
-    // 界面读 model 显示模型名；provider 留空避免露出后端品牌
+    // 与 chat.info 保持一致的契约：都要返回 contextLimit，否则前端拿不到上限
+    const store = state.providerStore
+    const providerId = store === null || store === undefined ? null : store.currentProvider()
+    const cfg = store === null || store === undefined ? null : store.resolve(providerId)
+    const modelId = store === null || store === undefined ? null : (store.currentModel() ?? (cfg?.models?.[0] ?? null))
+    const contextLimit = (cfg !== null && modelId !== null) ? Number(cfg?.modelLimits?.[modelId] ?? 0) : 0
+    if (store !== null && store !== undefined) {
+      return {
+        ready: found !== null,
+        provider: cfg?.name ?? '',
+        providerId,
+        model: modelId,
+        modelId,
+        models: (cfg?.models ?? []).map((m) => ({ id: m, name: m, provider: providerId })),
+        contextLimit,
+      }
+    }
     const info = describeModels(state)
     return {
       ready: found !== null,
@@ -195,6 +211,7 @@ export function registerOpencodeRoutes(api, state, bridge) {
       model: info.currentName,
       modelId: info.current,
       models: info.models,
+      contextLimit: 0,
     }
   })
 

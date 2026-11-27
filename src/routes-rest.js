@@ -145,12 +145,15 @@ export function registerChatRoutes(api, state, bridge) {
     const cfg = store.resolve(providerId)
     const models = (cfg?.models ?? []).map((m) => ({ id: m, name: m, provider: providerId }))
     const currentModel = store.currentModel() ?? (cfg?.models[0] ?? '')
+    // 当前模型的真实上下文上限（来自服务商 /models，按服务商独立）
+    const contextLimit = cfg?.modelLimits?.[currentModel] ?? 0
     return {
       provider: cfg?.name ?? '',
       providerId,
       model: currentModel,
       modelId: currentModel,
       models,
+      contextLimit,
       ready: found !== null,
     }
   })

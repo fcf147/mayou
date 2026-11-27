@@ -261,6 +261,8 @@ export class ProviderStore {
       apiKey: typeof u.apiKey === 'string' ? u.apiKey : (preset?.apiKey ?? ''),
       package: typeof u.package === 'string' && u.package !== '' ? u.package : (preset?.package ?? '@opencode/ai/providers/openai-compatible'),
       models: Array.isArray(u.models) ? u.models : (id === 'opencode' ? OPENCODE_FREE_MODELS : []),
+      // 每个模型的真实上下文上限（各服务商独立）
+      modelLimits: u.modelLimits !== null && typeof u.modelLimits === 'object' ? u.modelLimits : {},
       enabled: u.enabled !== false,
     }
   }
@@ -276,6 +278,10 @@ export class ProviderStore {
       if (typeof patch[field] === 'string') next[field] = patch[field]
     }
     if (Array.isArray(patch.models)) next.models = patch.models.filter((m) => typeof m === 'string' && m !== '')
+    // 模型 → 上下文上限（来自服务商 /models 响应，按服务商分别保存）
+    if (patch.modelLimits !== null && typeof patch.modelLimits === 'object') {
+      next.modelLimits = { ...(next.modelLimits ?? {}), ...patch.modelLimits }
+    }
     if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled
     if (patch.custom === true) next.custom = true
     this.user.providers[key] = next

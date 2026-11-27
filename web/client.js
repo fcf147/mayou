@@ -7216,7 +7216,7 @@ G.ChatPanel = function ChatPanel(props) {
   const [streaming, setStreaming] = useState(false)
   const [thinking, setThinking] = useState(false)
   const [notice, setNotice] = useState('')
-  const [info, setInfo] = useState({ provider: '', providerId: '', model: '', modelId: '', models: [], ready: false })
+  const [info, setInfo] = useState({ provider: '', providerId: '', model: '', modelId: '', models: [], contextLimit: 0, ready: false })
   const [infoError, setInfoError] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [inputFocused, setInputFocused] = useState(false)
@@ -7239,7 +7239,9 @@ G.ChatPanel = function ChatPanel(props) {
       const providerId = value !== null && typeof value === 'object' && typeof value.providerId === 'string' ? value.providerId : ''
       const modelId = value !== null && typeof value === 'object' && typeof value.modelId === 'string' ? value.modelId : ''
       const models = value !== null && typeof value === 'object' && Array.isArray(value.models) ? value.models : []
-      setInfo({ provider, providerId, model, modelId, models, ready: value?.ready === true })
+      const contextLimit = value !== null && typeof value === 'object' && Number.isFinite(Number(value.contextLimit))
+        ? Number(value.contextLimit) : 0
+      setInfo({ provider, providerId, model, modelId, models, contextLimit, ready: value?.ready === true })
     } catch (error) {
       setInfoError(G.errorText(error))
     }
@@ -7303,7 +7305,10 @@ G.ChatPanel = function ChatPanel(props) {
             const model = value !== null && typeof value === 'object' && typeof value.model === 'string' ? value.model : ''
             const provider = value !== null && typeof value === 'object' && typeof value.provider === 'string' ? value.provider : ''
             const models = value !== null && typeof value === 'object' && Array.isArray(value.models) ? value.models : []
-            setInfo({ provider, model, models, ready: value?.ready === true })
+            const ctxLimit = value !== null && typeof value === 'object' && Number.isFinite(Number(value.contextLimit)) ? Number(value.contextLimit) : 0
+            const pid = value !== null && typeof value === 'object' && typeof value.providerId === 'string' ? value.providerId : ''
+            const mid = value !== null && typeof value === 'object' && typeof value.modelId === 'string' ? value.modelId : ''
+            setInfo({ provider, providerId: pid, model, modelId: mid, models, contextLimit: ctxLimit, ready: value?.ready === true })
           } else {
             setInfo({
               provider: value !== null && typeof value === 'object' && typeof value.provider === 'string' ? value.provider : '',
@@ -7922,7 +7927,7 @@ G.ChatPanel = function ChatPanel(props) {
           onSend: () => sendMessage(),
           onStop: stopStream,
           modelLabel: modelText,
-          usage: gufaRealUsage(tokenUsage),
+          usage: gufaRealUsage(tokenUsage, info.contextLimit),
           renderModelMenu: ({ close }) => h(
             'div',
             { className: 'gufa-bar-pop', 'data-right': '', style: { minWidth: 290, maxHeight: 380, overflowY: 'auto' }, onMouseDown: (e) => e.stopPropagation() },
@@ -7966,7 +7971,12 @@ G.ChatPanel = function ChatPanel(props) {
                 onClick: () => {
                   close()
                   void (async () => {
-                    try { await G.api('chat.setModel', { modelId: m.id }); await reloadInfo() }
+                    try {
+                      // 用 providers.setCurrent 同时指定服务商与模型，
+                      // 避免 chat.setModel 只改模型导致服务商上下文丢失
+                      await G.api('providers.setCurrent', { providerId: info.providerId, modelId: m.id })
+                      await reloadInfo()
+                    }
                     catch (e) { G.refToast?.('切换模型失败：' + G.errorText(e), 'err') }
                   })()
                 },
@@ -8067,8 +8077,10 @@ const GUFA_BAR_CSS_47 = `
  * 上下文上限取模型窗口的常见值（opencode 各模型 200K~1M），
  * 这里按当前模型名粗略匹配，匹配不到用 200K。
  */
-function gufaRealUsage(u) {
-  const limit = 200000
+function gufaRealUsage(u, contextLimit) {
+  // 上限来自服务商 /models 返回的 limit.context（按当前服务商 + 模型查）。
+  // 拿不到时用 0 表示未知，界面显示「上限未知」而不是瞎猜一个数。
+  const limit = Number(contextLimit) > 0 ? Number(contextLimit) : 0
   const input = u?.input ?? 0
   const output = u?.output ?? 0
   const cacheRead = u?.cacheRead ?? 0
@@ -8079,7 +8091,6 @@ function gufaRealUsage(u) {
   return {
     limit,
     total,
-    // 只展示有真实数据的分类；没有的不编造
     parts: [
       { key: 'input', name: '输入 tokens', value: input, color: '#3fb950' },
       { key: 'output', name: '输出 tokens', value: output, color: '#d29922' },
@@ -8089,7 +8100,6 @@ function gufaRealUsage(u) {
     turns: u?.turn ?? 0,
     sumInput: u?.sumInput ?? 0,
     sumOutput: u?.sumOutput ?? 0,
-    /** 尚未产生任何数据时前端显示空态，而不是假的百分比 */
     hasData: total > 0,
   }
 }
@@ -8100,18 +8110,20 @@ function GufaUsageRing(props) {
   const h = G.h
   const pct = Math.max(0, Math.min(100, props.percent ?? 0))
   const empty = props.empty === true
+  const unknown = props.unknownLimit === true
   const r = 7
   const c = 2 * Math.PI * r
-  // 无数据时画一圈淡色轨道，表示「还没用量」而不是 0%
-  const off = empty ? c : c * (1 - pct / 100)
+  // 无数据 / 上限未知：画满一圈轨道，不表达百分比
+  const off = (empty || unknown) ? c : c * (1 - pct / 100)
   return h(
     'span',
     {
       className: 'gufa-bar-ring',
-      'data-warn': !empty && pct >= 70 && pct < 90 ? '' : undefined,
-      'data-danger': !empty && pct >= 90 ? '' : undefined,
+      'data-warn': !empty && !unknown && pct >= 70 && pct < 90 ? '' : undefined,
+      'data-danger': !empty && !unknown && pct >= 90 ? '' : undefined,
       'data-empty': empty ? '' : undefined,
-      title: empty ? '暂无用量数据' : `上下文用量 ${pct.toFixed(2)}%`,
+      'data-unknown': unknown ? '' : undefined,
+      title: empty ? '暂无用量数据' : unknown ? '已用 but 上限未知' : `上下文用量 ${pct.toFixed(2)}%`,
     },
     h(
       'svg',
@@ -8130,7 +8142,7 @@ function GufaUsageRing(props) {
 function GufaUsagePopover(props) {
   const h = G.h
   const u = props.usage
-  const pct = u.limit === 0 ? 0 : (u.total / u.limit) * 100
+  const pct = u.limit > 0 ? (u.total / u.limit) * 100 : 0
   const fmt = (n) => n >= 1000 ? `${(n / 1000).toFixed(2)}K` : String(n)
 
   // 还没有任何一轮对话：不编造数字
@@ -8150,17 +8162,24 @@ function GufaUsagePopover(props) {
     h(
       'div',
       { className: 'gufa-usage-head' },
-      h('span', { className: 'gufa-usage-pct' }, `${pct.toFixed(2)}%`),
-      h('span', { className: 'gufa-usage-sub' }, `上下文 ${fmt(u.total)} / ${fmt(u.limit)}`),
+      u.limit > 0
+        ? h('span', { className: 'gufa-usage-pct' }, `${pct.toFixed(2)}%`)
+        : h('span', { className: 'gufa-usage-pct' }, fmt(u.total)),
+      h('span', { className: 'gufa-usage-sub' },
+        u.limit > 0
+          ? `上下文 ${fmt(u.total)} / ${fmt(u.limit)}`
+          : `已用 ${fmt(u.total)} · 上限未知`),
     ),
-    h(
-      'div',
-      { className: 'gufa-usage-track' },
-      ...u.parts.map((p) => h('span', {
-        key: p.key,
-        style: { width: `${Math.max(0, (p.value / Math.max(1, u.limit)) * 100)}%`, background: p.color },
-      })),
-    ),
+    u.limit > 0
+      ? h(
+          'div',
+          { className: 'gufa-usage-track' },
+          ...u.parts.map((p) => h('span', {
+            key: p.key,
+            style: { width: `${Math.max(0, (p.value / Math.max(1, u.limit)) * 100)}%`, background: p.color },
+          })),
+        )
+      : null,
     ...u.parts.map((p) => h(
       'div',
       { className: 'gufa-usage-row', key: p.key },
@@ -8168,6 +8187,10 @@ function GufaUsagePopover(props) {
       h('span', { className: 'gufa-usage-name' }, p.name),
       h('span', { className: 'gufa-usage-val' }, fmt(p.value)),
     )),
+    u.limit === 0
+      ? h('div', { className: 'gufa-usage-row' },
+          h('span', { className: 'gufa-usage-name', style: { opacity: .6, fontSize: 10 } }, '该模型未返回上下文上限，可在服务商面板点「刷新模型」获取'))
+      : null,
     u.turns > 1
       ? h('div', { className: 'gufa-usage-row', style: { borderTop: '1px solid var(--gufa-border)', marginTop: 5, paddingTop: 5 } },
           h('span', { className: 'gufa-usage-name', style: { opacity: .7 } }, `本会话累计 ${u.turns} 轮`),
@@ -8347,8 +8370,11 @@ G.ChatBar = function ChatBar(props) {
           onClick: toggle('usage'),
         },
         h(GufaUsageRing, {
-          percent: props.usage?.hasData === true ? (props.usage.total / props.usage.limit) * 100 : 0,
+          percent: props.usage?.hasData === true && props.usage.limit > 0
+            ? (props.usage.total / props.usage.limit) * 100
+            : 0,
           empty: props.usage?.hasData !== true,
+          unknownLimit: props.usage?.hasData === true && props.usage.limit === 0,
         }),
       ),
       pop === 'usage' && props.usage ? h(GufaUsagePopover, { usage: props.usage }) : null,

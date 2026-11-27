@@ -19772,18 +19772,36 @@ function registerProviderRoutes(api, state) {
       throw httpError2(502, `服务商返回 ${res.status}：${text.slice(0, 200)}`, "REFRESH_HTTP");
     }
     let ids = [];
+    let limits = {};
     try {
       const json = JSON.parse(text);
       const arr = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
-      ids = arr.map((m) => typeof m === "string" ? m : m?.id).filter((x) => typeof x === "string" && x !== "");
+      for (const item of arr) {
+        if (typeof item === "string") {
+          ids.push(item);
+          continue;
+        }
+        const id = typeof item?.id === "string" ? item.id : "";
+        if (id === "")
+          continue;
+        ids.push(id);
+        const ctx = Number(item?.limit?.context ?? item?.context_length ?? item?.max_context_length ?? item?.context_window ?? item?.top_provider?.context_length ?? 0);
+        if (Number.isFinite(ctx) && ctx > 0)
+          limits[id] = ctx;
+      }
     } catch {
       throw httpError2(502, "模型列表不是合法 JSON", "REFRESH_PARSE");
     }
     if (ids.length === 0)
       throw httpError2(502, "服务商没有返回任何模型", "EMPTY_MODELS");
     ids.sort();
-    s.upsert(id, { models: ids });
-    return { id, count: ids.length, models: ids };
+    s.upsert(id, { models: ids, modelLimits: limits });
+    return {
+      id,
+      count: ids.length,
+      models: ids,
+      limitsKnown: Object.keys(limits).length
+    };
   });
   method("providers.setCurrent", async (body) => {
     const s = store();
@@ -20050,12 +20068,14 @@ function registerChatRoutes(api, state, bridge) {
     const cfg = store.resolve(providerId);
     const models = (cfg?.models ?? []).map((m) => ({ id: m, name: m, provider: providerId }));
     const currentModel = store.currentModel() ?? (cfg?.models[0] ?? "");
+    const contextLimit = cfg?.modelLimits?.[currentModel] ?? 0;
     return {
       provider: cfg?.name ?? "",
       providerId,
       model: currentModel,
       modelId: currentModel,
       models,
+      contextLimit,
       ready: found !== null
     };
   });
@@ -20801,13 +20821,30 @@ function registerOpencodeRoutes(api, state, bridge) {
   registerChatRoutes(api, state, bridge);
   method("opencode.info", async () => {
     const found = bridge.findOpencodeBin();
+    const store = state.providerStore;
+    const providerId = store === null || store === undefined ? null : store.currentProvider();
+    const cfg = store === null || store === undefined ? null : store.resolve(providerId);
+    const modelId = store === null || store === undefined ? null : store.currentModel() ?? (cfg?.models?.[0] ?? null);
+    const contextLimit = cfg !== null && modelId !== null ? Number(cfg?.modelLimits?.[modelId] ?? 0) : 0;
+    if (store !== null && store !== undefined) {
+      return {
+        ready: found !== null,
+        provider: cfg?.name ?? "",
+        providerId,
+        model: modelId,
+        modelId,
+        models: (cfg?.models ?? []).map((m) => ({ id: m, name: m, provider: providerId })),
+        contextLimit
+      };
+    }
     const info = describeModels(state);
     return {
       ready: found !== null,
       provider: "",
       model: info.currentName,
       modelId: info.current,
-      models: info.models
+      models: info.models,
+      contextLimit: 0
     };
   });
   method("chat.setModel", async (body) => {
@@ -21559,6 +21596,7 @@ class ProviderStore {
       apiKey: typeof u.apiKey === "string" ? u.apiKey : preset?.apiKey ?? "",
       package: typeof u.package === "string" && u.package !== "" ? u.package : preset?.package ?? "@opencode/ai/providers/openai-compatible",
       models: Array.isArray(u.models) ? u.models : id === "opencode" ? OPENCODE_FREE_MODELS : [],
+      modelLimits: u.modelLimits !== null && typeof u.modelLimits === "object" ? u.modelLimits : {},
       enabled: u.enabled !== false
     };
   }
@@ -21576,6 +21614,9 @@ class ProviderStore {
     }
     if (Array.isArray(patch.models))
       next.models = patch.models.filter((m) => typeof m === "string" && m !== "");
+    if (patch.modelLimits !== null && typeof patch.modelLimits === "object") {
+      next.modelLimits = { ...next.modelLimits ?? {}, ...patch.modelLimits };
+    }
     if (typeof patch.enabled === "boolean")
       next.enabled = patch.enabled;
     if (patch.custom === true)
