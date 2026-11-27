@@ -236,6 +236,11 @@ async function boot() {
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
     backgroundColor: '#16181d',
     title: '码友',
+    // 窗口/任务栏图标（ICO 由 scripts/make-icon.py 生成）
+    icon: (() => {
+      const p = findResource('icon.ico')
+      try { return p !== null && fs.existsSync(p) ? p : undefined } catch { return undefined }
+    })(),
     // 无边框：界面里有自己的标题栏（.gufa-titlebar，带 app-region:drag），
     // 系统标题栏会和它重复成两条。窗口控制按钮由界面绘制，走 IPC 调到主进程。
     frame: false,

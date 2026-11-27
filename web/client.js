@@ -2395,6 +2395,8 @@ G.Icon = function Icon(props) {
 /** 「古」印章 Logo（品牌艺术色，非主题 token）。 */
 G.Seal = function Seal(props) {
   const size = props.size ?? 24
+  /* 码友徽标：蓝色圆角方块 + 白色对话气泡 + < / > 代码符号 + 两点对话
+     与 build/icon.ico 保持同一套设计（同一组坐标，128 网格）。 */
   return h(
     'svg',
     { viewBox: '0 0 128 128', width: size, height: size, className: props.className, 'aria-hidden': 'true', focusable: 'false' },
@@ -2403,26 +2405,35 @@ G.Seal = function Seal(props) {
       null,
       h(
         'linearGradient',
-        { id: 'gufaSealGrad', x1: '0', y1: '0', x2: '1', y2: '1' },
-        h('stop', { offset: '0', stopColor: '#d0573f' }),
-        h('stop', { offset: '0.55', stopColor: '#b33a2c' }),
-        h('stop', { offset: '1', stopColor: '#8c211b' }),
+        { id: 'mayouSealGrad', x1: '0', y1: '0', x2: '1', y2: '1' },
+        h('stop', { offset: '0', stopColor: '#408cfa' }),
+        h('stop', { offset: '1', stopColor: '#1a4ac8' }),
       ),
     ),
-    h('rect', { x: 6, y: 6, width: 116, height: 116, rx: 28, fill: 'url(#gufaSealGrad)' }),
-    h('rect', { x: 15, y: 15, width: 98, height: 98, rx: 21, fill: 'none', stroke: '#f7e9d8', strokeOpacity: 0.78, strokeWidth: 3.5 }),
+    /* 底：圆角方块 */
+    h('rect', { x: 2, y: 2, width: 124, height: 124, rx: 30, fill: 'url(#mayouSealGrad)' }),
+    /* 内描边 */
+    h('rect', {
+      x: 14, y: 14, width: 100, height: 100, rx: 22,
+      fill: 'none', stroke: '#e8f0fe', strokeOpacity: 0.36, strokeWidth: 2.2,
+    }),
+    /* 对话气泡：圆角矩形 + 左下尾巴 */
+    h('rect', { x: 26, y: 34, width: 76, height: 50, rx: 13, fill: '#ffffff' }),
+    h('polygon', { points: '40,80 54,80 38,101', fill: '#ffffff' }),
+    /* 气泡内：< / > 与两个对话点 */
     h(
       'g',
-      { fill: '#fbeee0' },
-      h('rect', { x: 32, y: 32, width: 64, height: 9.5, rx: 2.5 }),
-      h('rect', { x: 58.5, y: 32, width: 11, height: 30, rx: 2 }),
-      h('path', {
-        fillRule: 'evenodd',
-        d: 'M40 62 h48 a4 4 0 0 1 4 4 v27 a4 4 0 0 1 -4 4 h-48 a4 4 0 0 1 -4 -4 v-27 a4 4 0 0 1 4 -4 z m8 10 h32 v19 h-32 z',
-      }),
+      { fill: 'none', stroke: '#1a4ac8', strokeWidth: 4.5, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      h('path', { d: 'M52 48 L44 57 L52 66' }),
+      h('path', { d: 'M76 48 L84 57 L76 66' }),
+      h('path', { d: 'M69 45 L59 69' }),
     ),
-    h('path', { d: 'M27 101 l-7 -6 7 -6', fill: 'none', stroke: '#f7e9d8', strokeWidth: 3.5, strokeLinecap: 'round', strokeLinejoin: 'round', opacity: 0.8 }),
-    h('path', { d: 'M101 101 l7 -6 -7 -6', fill: 'none', stroke: '#f7e9d8', strokeWidth: 3.5, strokeLinecap: 'round', strokeLinejoin: 'round', opacity: 0.8 }),
+    h(
+      'g',
+      { fill: '#1a4ac8' },
+      h('circle', { cx: 56, cy: 75, r: 3 }),
+      h('circle', { cx: 72, cy: 75, r: 3 }),
+    ),
   )
 }
 
