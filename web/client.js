@@ -7216,6 +7216,7 @@ G.ChatPanel = function ChatPanel(props) {
   const [info, setInfo] = useState({ provider: '', providerId: '', model: '', modelId: '', models: [], ready: false })
   const [infoError, setInfoError] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [inputFocused, setInputFocused] = useState(false)
   // 模型 / 服务商选择菜单
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [providerList, setProviderList] = useState([])
@@ -7951,48 +7952,447 @@ G.ChatPanel = function ChatPanel(props) {
         : null,
       h(
         'div',
-        { className: 'gufa-chat-inputwrap' },
-        h('textarea', {
-          ref: inputRef,
-          className: 'gufa-chat-input gufa-scroll',
-          rows: 1,
-          value: input,
-          placeholder: t('chat.inputPlaceholder'),
-          spellCheck: false,
-          onChange: onChangeInput,
-          onKeyDown: onInputKeyDown,
-        }),
-        streaming
-          ? h(
-              'button',
-              { type: 'button', className: 'gufa-chat-send', 'data-stop': '', title: t('chat.stop'), onClick: stopStream },
-              h(G.Icon, { name: 'stop', size: 12 }),
-              t('chat.stop'),
-            )
-          : h(
+        { className: 'gufa-chat-composer', 'data-focus': inputFocused ? '' : undefined },
+        /* 上方：输入框 + 内联的快捷动作（有编辑器上下文时才显示） */
+        h(
+          'div',
+          { className: 'gufa-chat-inputrow' },
+          h('textarea', {
+            ref: inputRef,
+            className: 'gufa-chat-input gufa-scroll',
+            rows: 1,
+            value: input,
+            placeholder: t('chat.inputPlaceholder'),
+            spellCheck: false,
+            onChange: onChangeInput,
+            onKeyDown: onInputKeyDown,
+            onFocus: () => setInputFocused(true),
+            onBlur: () => setInputFocused(false),
+          }),
+        ),
+        /* 下方：状态栏 */
+        h(G.ChatBar, {
+          streaming,
+          canSend: input.trim() !== '',
+          onSend: () => sendMessage(),
+          onStop: stopStream,
+          modelLabel: modelText,
+          usage: gufaEstimateUsage({ messages: activeMessages, activeFile, selection }),
+          renderModelMenu: ({ close }) => h(
+            'div',
+            { className: 'gufa-bar-pop', 'data-right': '', style: { minWidth: 290, maxHeight: 380, overflowY: 'auto' }, onMouseDown: (e) => e.stopPropagation() },
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px 6px', borderBottom: '1px solid var(--gufa-border)' } },
+              h('span', { style: { flex: '1 1 auto', fontSize: 11, color: 'var(--gufa-text-dim)' } }, '服务商'),
+              h('button', {
+                type: 'button', className: 'gufa-bar-item', style: { width: 'auto', padding: '2px 8px' },
+                onClick: () => { close(); setProviderPanelOpen(true) },
+              }, '管理'),
+            ),
+            ...(Array.isArray(providerList) ? providerList : []).map((p) => h(
               'button',
               {
+                key: p.id,
                 type: 'button',
-                className: 'gufa-chat-send',
-                disabled: input.trim() === '',
-                title: t('chat.send'),
-                onClick: () => sendMessage(),
+                className: 'gufa-bar-item',
+                'data-current': p.id === info.providerId ? '' : undefined,
+                onClick: () => {
+                  close()
+                  void (async () => {
+                    try { await G.api('providers.setCurrent', { providerId: p.id }); await reloadInfo() }
+                    catch (e) { G.refToast?.('切换失败：' + G.errorText(e), 'err') }
+                  })()
+                },
               },
-              h(G.Icon, { name: 'send', size: 12 }),
-              t('chat.send'),
-            ),
-      ),
-      // 底部信息行：只在有对话时显示条数，否则整行不渲染（避免留空白占位）
-      activeConversation === null
-        ? null
-        : h(
-            'div',
-            { className: 'gufa-chat-foot' },
-            h('span', { className: 'gufa-chat-foot-dim' }),
-            h('span', { className: 'gufa-chat-foot-dim' },
-              `${activeMessages.length} · ${conversations.length}/${GUFA_CHAT_CONVERSATION_LIMIT}`),
+              h(G.Icon, { name: p.hasKey ? 'check' : 'server', size: 12 }),
+              h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
+              h('span', { className: 'gufa-bar-item-sub' }, p.models?.length ? String(p.models.length) : '未配置'),
+            )),
+            h('div', { className: 'gufa-bar-sep' }),
+            h('div', { style: { padding: '2px 8px 4px', fontSize: 11, color: 'var(--gufa-text-dim)' } }, '模型'),
+            ...(Array.isArray(info.models) ? info.models : []).map((m) => h(
+              'button',
+              {
+                key: m.id,
+                type: 'button',
+                className: 'gufa-bar-item',
+                'data-current': m.id === info.modelId ? '' : undefined,
+                onClick: () => {
+                  close()
+                  void (async () => {
+                    try { await G.api('chat.setModel', { modelId: m.id }); await reloadInfo() }
+                    catch (e) { G.refToast?.('切换模型失败：' + G.errorText(e), 'err') }
+                  })()
+                },
+              },
+              h(G.Icon, { name: m.id === info.modelId ? 'check' : 'sparkles', size: 12 }),
+              h('span', null, m.name),
+            )),
           ),
+        }),
+      ),
     ),
+  )
+}
+
+
+/* ─────────────────────── 47-chatbar.js ─────────────────────── */
+/**
+ * 47-chatbar：聊天输入区底部的状态栏（参考 CodeBuddy 的执行态布局）。
+ *
+ * 结构（左侧 → 右侧）：
+ *   [+ 添加上下文]  [模式 ▾]  [权限 ▾]        [模型 ▾] ⭘上下文用量  🎤  ⏹
+ *
+ * 设计要点：
+ *   - 所有控件都在一行里，高度固定 34px，不再额外占两行
+ *   - 「+」展开菜单：添加上下文 / 技能 / MCP 集成 / 集成 / 组件库
+ *   - 上下文用量用圆环表示百分比，悬停/点击展开分类明细
+ *   - 发送与停止合并成同一个圆形按钮，按状态切换图标
+ */
+
+const GUFA_BAR_CSS_47 = `
+.gufa-chat-composer{display:flex;flex-direction:column;gap:0;border:1px solid var(--gufa-border-strong);
+  border-radius:12px;background:var(--gufa-bg);overflow:hidden}
+.gufa-chat-composer[data-focus]{border-color:color-mix(in srgb, var(--gufa-accent) 55%, var(--gufa-border-strong))}
+
+/* 上方：输入区 */
+.gufa-chat-inputrow{display:flex;align-items:flex-end;gap:8px;padding:9px 10px 4px}
+.gufa-chat-inputrow textarea.gufa-chat-input{flex:1 1 auto;min-height:38px;max-height:180px;resize:none;
+  border:0;outline:0;background:transparent;color:var(--gufa-text);font:inherit;font-size:12.5px;line-height:1.55;padding:0}
+.gufa-chat-inputrow textarea.gufa-chat-input::placeholder{color:var(--gufa-text-dim);opacity:.75}
+
+/* 下方：状态栏 */
+.gufa-chat-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 6px;
+  border-top:1px solid color-mix(in srgb, var(--gufa-border) 60%, transparent)}
+.gufa-bar-fill{flex:1 1 auto}
+.gufa-bar-btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:0;border-radius:7px;
+  background:transparent;color:var(--gufa-text-dim);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.gufa-bar-btn:hover{background:var(--gufa-hover);color:var(--gufa-text)}
+.gufa-bar-btn[data-active]{color:var(--gufa-text)}
+.gufa-bar-btn[data-round]{width:26px;padding:0;justify-content:center;border-radius:50%}
+.gufa-bar-btn[data-primary]{background:var(--gufa-text);color:var(--gufa-bg)}
+.gufa-bar-btn[data-primary]:hover{background:var(--gufa-text);opacity:.88}
+.gufa-bar-btn:disabled{opacity:.45;cursor:default}
+
+/* 上下文用量环 */
+.gufa-bar-ring{position:relative;width:17px;height:17px;flex:0 0 auto}
+.gufa-bar-ring svg{display:block;transform:rotate(-90deg)}
+.gufa-bar-ring-track{stroke:color-mix(in srgb, var(--gufa-text) 18%, transparent)}
+.gufa-bar-ring-fill{stroke:var(--gufa-accent);transition:stroke-dashoffset .3s}
+.gufa-bar-ring[data-warn] .gufa-bar-ring-fill{stroke:#d29922}
+.gufa-bar-ring[data-danger] .gufa-bar-ring-fill{stroke:#f85149}
+
+/* 弹出层通用 */
+.gufa-bar-pop{position:absolute;bottom:calc(100% + 6px);z-index:70;background:var(--gufa-layer2);
+  border:1px solid var(--gufa-border-strong);border-radius:9px;box-shadow:0 10px 30px rgba(0,0,0,.45);
+  padding:4px;min-width:170px}
+.gufa-bar-pop[data-left]{left:0}
+.gufa-bar-pop[data-right]{right:0}
+.gufa-bar-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:6px;
+  background:transparent;color:var(--gufa-text);font:inherit;font-size:12px;cursor:pointer;text-align:left}
+.gufa-bar-item:hover{background:var(--gufa-hover)}
+.gufa-bar-item[data-current]{background:color-mix(in srgb, var(--gufa-accent) 14%, transparent)}
+.gufa-bar-item-sub{margin-left:auto;font-size:10px;color:var(--gufa-text-dim)}
+.gufa-bar-sep{height:1px;margin:4px 6px;background:var(--gufa-border)}
+
+/* 上下文用量详情 */
+.gufa-bar-usage{position:absolute;bottom:calc(100% + 8px);right:0;z-index:70;width:250px;
+  background:var(--gufa-layer2);border:1px solid var(--gufa-border-strong);border-radius:10px;
+  box-shadow:0 12px 34px rgba(0,0,0,.5);padding:10px 12px}
+.gufa-usage-head{display:flex;align-items:baseline;gap:6px;margin-bottom:7px}
+.gufa-usage-pct{font-size:15px;font-weight:600;color:var(--gufa-text)}
+.gufa-usage-sub{font-size:10.5px;color:var(--gufa-text-dim)}
+.gufa-usage-track{height:4px;border-radius:2px;background:color-mix(in srgb, var(--gufa-text) 14%, transparent);
+  overflow:hidden;display:flex;margin-bottom:9px}
+.gufa-usage-row{display:flex;align-items:center;gap:7px;font-size:11px;padding:2.5px 0;color:var(--gufa-text-dim)}
+.gufa-usage-dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto}
+.gufa-usage-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gufa-usage-val{font-variant-numeric:tabular-nums;color:var(--gufa-text)}
+`
+
+/** 上下文用量估算（没有后端 token 统计时按字符数近似，够做可视化）。 */
+function gufaEstimateUsage(props) {
+  const chars = (n) => Math.max(0, Math.round(n * 0.55))
+  const systemPrompt = 3600
+  const tools = 3200
+  const messages = chars(JSON.stringify(props.messages ?? []).length)
+  const context = chars((props.activeFile?.content?.length ?? 0) + (props.selection?.text?.length ?? 0))
+  const total = systemPrompt + tools + messages + context
+  const limit = 300000
+  return {
+    limit,
+    total,
+    parts: [
+      { key: 'system', name: '系统提示词', value: systemPrompt, color: '#3fb950' },
+      { key: 'tools', name: '工具及子智能体', value: tools, color: '#d29922' },
+      { key: 'messages', name: '对话消息', value: messages, color: '#a371f7' },
+      { key: 'context', name: '附加上下文', value: context, color: '#58a6ff' },
+    ],
+  }
+}
+
+
+/** 圆环进度：表示上下文占用百分比。 */
+function GufaUsageRing(props) {
+  const h = G.h
+  const pct = Math.max(0, Math.min(100, props.percent ?? 0))
+  const r = 7
+  const c = 2 * Math.PI * r
+  const off = c * (1 - pct / 100)
+  return h(
+    'span',
+    {
+      className: 'gufa-bar-ring',
+      'data-warn': pct >= 70 && pct < 90 ? '' : undefined,
+      'data-danger': pct >= 90 ? '' : undefined,
+      title: `上下文用量 ${pct.toFixed(1)}%`,
+    },
+    h(
+      'svg',
+      { width: 17, height: 17, viewBox: '0 0 17 17' },
+      h('circle', { className: 'gufa-bar-ring-track', cx: 8.5, cy: 8.5, r, fill: 'none', strokeWidth: 2 }),
+      h('circle', {
+        className: 'gufa-bar-ring-fill',
+        cx: 8.5, cy: 8.5, r, fill: 'none', strokeWidth: 2, strokeLinecap: 'round',
+        strokeDasharray: c, strokeDashoffset: off,
+      }),
+    ),
+  )
+}
+
+/** 上下文用量详情浮层。 */
+function GufaUsagePopover(props) {
+  const h = G.h
+  const u = props.usage
+  const pct = u.limit === 0 ? 0 : (u.total / u.limit) * 100
+  const k = (n) => n >= 1000 ? `${(n / 1000).toFixed(2)}K` : String(n)
+  const fmt = (n) => n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n)
+  return h(
+    'div',
+    { className: 'gufa-bar-usage', onMouseDown: (e) => e.stopPropagation() },
+    h(
+      'div',
+      { className: 'gufa-usage-head' },
+      h('span', { className: 'gufa-usage-pct' }, `${pct.toFixed(2)}%`),
+      h('span', { className: 'gufa-usage-sub' }, `已使用 ${k(u.total)} / ${k(u.limit)}`),
+    ),
+    h(
+      'div',
+      { className: 'gufa-usage-track' },
+      ...u.parts.map((p) => h('span', {
+        key: p.key,
+        style: { width: `${Math.max(0, (p.value / Math.max(1, u.limit)) * 100)}%`, background: p.color },
+      })),
+    ),
+    ...u.parts.map((p) => h(
+      'div',
+      { className: 'gufa-usage-row', key: p.key },
+      h('span', { className: 'gufa-usage-dot', style: { background: p.color } }),
+      h('span', { className: 'gufa-usage-name' }, p.name),
+      h('span', { className: 'gufa-usage-val' }, `~${fmt(p.value)}`),
+    )),
+  )
+}
+
+/**
+ * 输入区状态栏。
+ * props: { streaming, canSend, onSend, onStop, input, setInput,
+ *          modelLabel, onOpenModel, mode, setMode, permission, setPermission,
+ *          onAddContext, usage }
+ */
+G.ChatBar = function ChatBar(props) {
+  const h = G.h
+  const [pop, setPop] = useState(null) // 'add' | 'mode' | 'perm' | 'model' | 'usage'
+  const [mode, setMode] = useState('standard')
+  const [perm, setPerm] = useState('default')
+
+  useEffect(() => {
+    if (pop === null) return undefined
+    const close = () => setPop(null)
+    window.addEventListener('mousedown', close)
+    return () => window.removeEventListener('mousedown', close)
+  }, [pop])
+
+  const stop = (e) => { e.stopPropagation(); setPop(null) }
+  const toggle = (name) => (e) => { e.stopPropagation(); setPop(pop === name ? null : name) }
+
+  const MODES = [
+    { id: 'standard', label: '标准', icon: 'sparkles' },
+    { id: 'plan', label: '计划', icon: 'list' },
+    { id: 'ask', label: '仅回答', icon: 'help' },
+    { id: 'ptc', label: 'PTC', icon: 'terminal' },
+  ]
+  const PERMS = [
+    { id: 'default', label: '默认权限', icon: 'check' },
+    { id: 'auto', label: '自动批准', icon: 'zap' },
+    { id: 'readonly', label: '只读', icon: 'lock' },
+  ]
+
+  const ADD_ITEMS = [
+    { id: 'context', label: '添加上下文', icon: 'plus' },
+    { id: 'skills', label: '技能', icon: 'zap', sub: '>' },
+    { id: 'mcp', label: 'MCP 集成', icon: 'server', sub: '>' },
+    { id: 'integration', label: '集成', icon: 'package', sub: '>' },
+    { id: 'library', label: '组件库', icon: 'box', sub: '>' },
+  ]
+
+  const curMode = MODES.find((m) => m.id === mode) ?? MODES[0]
+  const curPerm = PERMS.find((p) => p.id === perm) ?? PERMS[0]
+
+  return h(
+    'div',
+    { className: 'gufa-chat-bar', style: { position: 'relative' } },
+
+    /* ── 左：+ 添加上下文 ── */
+    h(
+      'div',
+      { style: { position: 'relative' } },
+      h(
+        'button',
+        { type: 'button', className: 'gufa-bar-btn', 'data-round': '', title: '添加上下文', onClick: toggle('add') },
+        h(G.Icon, { name: 'plus', size: 14 }),
+      ),
+      pop === 'add'
+        ? h(
+            'div',
+            { className: 'gufa-bar-pop', 'data-left': '', onMouseDown: stop },
+            ...ADD_ITEMS.map((it) => h(
+              'button',
+              {
+                key: it.id,
+                type: 'button',
+                className: 'gufa-bar-item',
+                onClick: () => { setPop(null); props.onAddContext?.(it.id) },
+              },
+              h(G.Icon, { name: it.icon, size: 13 }),
+              h('span', null, it.label),
+              it.sub ? h('span', { className: 'gufa-bar-item-sub' }, it.sub) : null,
+            )),
+          )
+        : null,
+    ),
+
+    /* ── 模式 ── */
+    h(
+      'div',
+      { style: { position: 'relative' } },
+      h(
+        'button',
+        { type: 'button', className: 'gufa-bar-btn', title: '执行模式', onClick: toggle('mode') },
+        h(G.Icon, { name: curMode.icon, size: 13 }),
+        h('span', null, curMode.label),
+      ),
+      pop === 'mode'
+        ? h(
+            'div',
+            { className: 'gufa-bar-pop', 'data-left': '', onMouseDown: stop },
+            ...MODES.map((m) => h(
+              'button',
+              {
+                key: m.id,
+                type: 'button',
+                className: 'gufa-bar-item',
+                'data-current': m.id === mode ? '' : undefined,
+                onClick: () => { setMode(m.id); setPop(null); props.setMode?.(m.id) },
+              },
+              h(G.Icon, { name: m.icon, size: 13 }),
+              h('span', null, m.label),
+              m.id === mode ? h(G.Icon, { name: 'check', size: 12, style: { marginLeft: 'auto' } }) : null,
+            )),
+            h('div', { className: 'gufa-bar-sep' }),
+            h('button', { type: 'button', className: 'gufa-bar-item', onClick: () => setPop(null) },
+              h(G.Icon, { name: 'plus', size: 13 }),
+              h('span', null, '创建智能体'),
+            ),
+          )
+        : null,
+    ),
+
+    /* ── 权限 ── */
+    h(
+      'div',
+      { style: { position: 'relative' } },
+      h(
+        'button',
+        { type: 'button', className: 'gufa-bar-btn', title: '工具权限', onClick: toggle('perm') },
+        h(G.Icon, { name: curPerm.icon, size: 13 }),
+        h('span', null, curPerm.label),
+      ),
+      pop === 'perm'
+        ? h(
+            'div',
+            { className: 'gufa-bar-pop', 'data-left': '', onMouseDown: stop },
+            ...PERMS.map((p) => h(
+              'button',
+              {
+                key: p.id,
+                type: 'button',
+                className: 'gufa-bar-item',
+                'data-current': p.id === perm ? '' : undefined,
+                onClick: () => { setPerm(p.id); setPop(null); props.setPermission?.(p.id) },
+              },
+              h(G.Icon, { name: p.icon, size: 13 }),
+              h('span', null, p.label),
+            )),
+          )
+        : null,
+    ),
+
+    h('div', { className: 'gufa-bar-fill' }),
+
+    /* ── 右：模型 ── */
+    h(
+      'div',
+      { style: { position: 'relative' } },
+      h(
+        'button',
+        { type: 'button', className: 'gufa-bar-btn', title: '选择模型 / 服务商', onClick: toggle('model') },
+        h(G.Icon, { name: 'sparkles', size: 13 }),
+        h('span', null, props.modelLabel || '模型'),
+      ),
+      pop === 'model' ? props.renderModelMenu?.({ close: () => setPop(null) }) : null,
+    ),
+
+    /* ── 右：上下文用量环 ── */
+    h(
+      'div',
+      { style: { position: 'relative' } },
+      h(
+        'button',
+        { type: 'button', className: 'gufa-bar-btn', 'data-round': '', title: '上下文用量', onClick: toggle('usage') },
+        h(GufaUsageRing, { percent: props.usage ? (props.usage.total / props.usage.limit) * 100 : 0 }),
+      ),
+      pop === 'usage' && props.usage ? h(GufaUsagePopover, { usage: props.usage }) : null,
+    ),
+
+    /* ── 右：语音 ── */
+    h(
+      'button',
+      { type: 'button', className: 'gufa-bar-btn', 'data-round': '', title: '语音输入 · Ctrl+Shift+Space', disabled: true },
+      h(G.Icon, { name: 'mic', size: 14 }),
+    ),
+
+    /* ── 右：发送 / 停止 ── */
+    props.streaming
+      ? h(
+          'button',
+          { type: 'button', className: 'gufa-bar-btn', 'data-round': '', 'data-primary': '', title: '点击停止 · Esc', onClick: props.onStop },
+          h(G.Icon, { name: 'stop', size: 11 }),
+        )
+      : h(
+          'button',
+          {
+            type: 'button',
+            className: 'gufa-bar-btn',
+            'data-round': '',
+            'data-primary': '',
+            title: '发送 · Enter',
+            disabled: props.canSend !== true,
+            onClick: props.onSend,
+          },
+          h(G.Icon, { name: 'send', size: 12 }),
+        ),
   )
 }
 

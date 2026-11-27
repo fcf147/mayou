@@ -112,6 +112,67 @@
   }
   .gufa-model-menu { position: absolute; background: var(--gufa-layer2); border: 1px solid var(--gufa-border-strong);
     border-radius: 8px; padding: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.45); }
+
+/* 聊天输入区状态栏（47-chatbar） */
+
+.gufa-chat-composer{display:flex;flex-direction:column;gap:0;border:1px solid var(--gufa-border-strong);
+  border-radius:12px;background:var(--gufa-bg);overflow:hidden}
+.gufa-chat-composer[data-focus]{border-color:color-mix(in srgb, var(--gufa-accent) 55%, var(--gufa-border-strong))}
+
+/* 上方：输入区 */
+.gufa-chat-inputrow{display:flex;align-items:flex-end;gap:8px;padding:9px 10px 4px}
+.gufa-chat-inputrow textarea.gufa-chat-input{flex:1 1 auto;min-height:38px;max-height:180px;resize:none;
+  border:0;outline:0;background:transparent;color:var(--gufa-text);font:inherit;font-size:12.5px;line-height:1.55;padding:0}
+.gufa-chat-inputrow textarea.gufa-chat-input::placeholder{color:var(--gufa-text-dim);opacity:.75}
+
+/* 下方：状态栏 */
+.gufa-chat-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 6px;
+  border-top:1px solid color-mix(in srgb, var(--gufa-border) 60%, transparent)}
+.gufa-bar-fill{flex:1 1 auto}
+.gufa-bar-btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:0;border-radius:7px;
+  background:transparent;color:var(--gufa-text-dim);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.gufa-bar-btn:hover{background:var(--gufa-hover);color:var(--gufa-text)}
+.gufa-bar-btn[data-active]{color:var(--gufa-text)}
+.gufa-bar-btn[data-round]{width:26px;padding:0;justify-content:center;border-radius:50%}
+.gufa-bar-btn[data-primary]{background:var(--gufa-text);color:var(--gufa-bg)}
+.gufa-bar-btn[data-primary]:hover{background:var(--gufa-text);opacity:.88}
+.gufa-bar-btn:disabled{opacity:.45;cursor:default}
+
+/* 上下文用量环 */
+.gufa-bar-ring{position:relative;width:17px;height:17px;flex:0 0 auto}
+.gufa-bar-ring svg{display:block;transform:rotate(-90deg)}
+.gufa-bar-ring-track{stroke:color-mix(in srgb, var(--gufa-text) 18%, transparent)}
+.gufa-bar-ring-fill{stroke:var(--gufa-accent);transition:stroke-dashoffset .3s}
+.gufa-bar-ring[data-warn] .gufa-bar-ring-fill{stroke:#d29922}
+.gufa-bar-ring[data-danger] .gufa-bar-ring-fill{stroke:#f85149}
+
+/* 弹出层通用 */
+.gufa-bar-pop{position:absolute;bottom:calc(100% + 6px);z-index:70;background:var(--gufa-layer2);
+  border:1px solid var(--gufa-border-strong);border-radius:9px;box-shadow:0 10px 30px rgba(0,0,0,.45);
+  padding:4px;min-width:170px}
+.gufa-bar-pop[data-left]{left:0}
+.gufa-bar-pop[data-right]{right:0}
+.gufa-bar-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:6px;
+  background:transparent;color:var(--gufa-text);font:inherit;font-size:12px;cursor:pointer;text-align:left}
+.gufa-bar-item:hover{background:var(--gufa-hover)}
+.gufa-bar-item[data-current]{background:color-mix(in srgb, var(--gufa-accent) 14%, transparent)}
+.gufa-bar-item-sub{margin-left:auto;font-size:10px;color:var(--gufa-text-dim)}
+.gufa-bar-sep{height:1px;margin:4px 6px;background:var(--gufa-border)}
+
+/* 上下文用量详情 */
+.gufa-bar-usage{position:absolute;bottom:calc(100% + 8px);right:0;z-index:70;width:250px;
+  background:var(--gufa-layer2);border:1px solid var(--gufa-border-strong);border-radius:10px;
+  box-shadow:0 12px 34px rgba(0,0,0,.5);padding:10px 12px}
+.gufa-usage-head{display:flex;align-items:baseline;gap:6px;margin-bottom:7px}
+.gufa-usage-pct{font-size:15px;font-weight:600;color:var(--gufa-text)}
+.gufa-usage-sub{font-size:10.5px;color:var(--gufa-text-dim)}
+.gufa-usage-track{height:4px;border-radius:2px;background:color-mix(in srgb, var(--gufa-text) 14%, transparent);
+  overflow:hidden;display:flex;margin-bottom:9px}
+.gufa-usage-row{display:flex;align-items:center;gap:7px;font-size:11px;padding:2.5px 0;color:var(--gufa-text-dim)}
+.gufa-usage-dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto}
+.gufa-usage-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gufa-usage-val{font-variant-numeric:tabular-nums;color:var(--gufa-text)}
+
 </style>
 </head>
 <body data-ds-dark-theme="1">
