@@ -16,3 +16,20 @@ contextBridge.exposeInMainWorld('__pickDirectory', async () => {
     return null
   }
 })
+
+// 摸鱼（全屏系统更新伪装）：进出时切换真正的全屏 + 注册全局退出快捷键
+contextBridge.exposeInMainWorld('__updateScreen', async (open) => {
+  try {
+    return await ipcRenderer.invoke('codebuddy:updateScreen', open === true)
+  } catch {
+    return null
+  }
+})
+
+// 主进程捕获到全局 Ctrl+Alt+Q 时通知页面退出
+contextBridge.exposeInMainWorld('__onUpdateScreenExit', (cb) => {
+  if (typeof cb !== 'function') return
+  ipcRenderer.on('codebuddy:updateScreenExit', () => {
+    try { cb() } catch { /* ignore */ }
+  })
+})

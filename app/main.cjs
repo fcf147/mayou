@@ -32,7 +32,7 @@ logLine('resourcesPath=' + (process.resourcesPath || '(none)'))
 logLine('ELECTRON_RUN_AS_NODE=' + String(process.env.ELECTRON_RUN_AS_NODE))
 
 // ---- 虚拟 GPU 兼容：必须在 ready 之前调用 ----
-const { app, BrowserWindow, dialog, shell, ipcMain, Menu } = require('electron')
+const { app, BrowserWindow, dialog, shell, ipcMain, Menu, globalShortcut } = require('electron')
 try {
   app.disableHardwareAcceleration()
   logLine('disableHardwareAcceleration OK')
@@ -257,6 +257,27 @@ async function boot() {
   win.webContents.on('render-process-gone', (_e, d) => logLine('render-process-gone ' + JSON.stringify(d)))
   win.webContents.on('console-message', (_e, level, msg) => logLine(`renderer[${level}] ${msg}`))
   win.on('closed', () => { logLine('window closed'); win = null })
+
+  // 摸鱼（全屏系统更新伪装）时的全屏切换 + 全局退出快捷键。
+  // 全局注册 Ctrl+Alt+Q：即使焦点不在页面里也能退出，避免把用户困在全屏画面。
+  ipcMain.handle('codebuddy:updateScreen', async (_event, open) => {
+    try {
+      if (open === true) {
+        win?.setFullScreen(true)
+        win?.setAlwaysOnTop(true, 'screen-saver')
+        try {
+          globalShortcut.register('Control+Alt+Q', () => {
+            try { win?.webContents.send('codebuddy:updateScreenExit') } catch { /* ignore */ }
+          })
+        } catch { /* 注册失败就用页面内的监听 */ }
+      } else {
+        try { globalShortcut.unregister('Control+Alt+Q') } catch { /* ignore */ }
+        win?.setAlwaysOnTop(false)
+        win?.setFullScreen(false)
+      }
+    } catch (e) { logLine('updateScreen toggle failed: ' + e) }
+    return { ok: true }
+  })
 
   // 页面取不到时不要死等：给一个可读的内联错误页，而不是空白窗口
   if (!pageOk) {
