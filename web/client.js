@@ -16029,7 +16029,8 @@ G.GufaApp = function GufaApp(props) {
               disabled: floatBusy,
               onClick: () => void exitMoyu(),
             }, '退出摸鱼')
-          : h(G.Button, { icon: 'arrow-left', title: t('app.exitHint'), onClick: exitMode }, t('app.exit')),
+          // 独立版没有「经典模式」可返回，不显示这个按钮
+          : null,
       ),
     ),
     /* 主体 */

@@ -54,24 +54,18 @@
 
   body { background: #16181d !important; color: #e8e6e0 !important; }
 
-  /* ── 隐藏仅对 DSH 宿主有意义的控件 ────────────────────────────────────
-     独立版里没有任何 DSH 组件，「返回经典模式」点了没反应（无界面可返回）；
-     「AI 后端切换」会把后端切到 dsh —— 那个后端在本项目里根本不存在，
-     切过去会把 AI 弄坏，而且状态写进 localStorage 会持久化到下次启动。
-
-     两个按钮都是 .gufa-titlebar-actions 下的 .gufa-btn，且都是纯文字按钮，
-     用 :has() 按文字精确命中（不影响同排的「新建工作区」「摸鱼」）。 */
-  .gufa-titlebar-actions .gufa-btn:has(> *:only-child) { /* 占位，避免误伤 */ }
-
-  /* 后端切换按钮：文字恰好是 opencode / dsh */
+  /* ── 隐藏独立版用不到的控件 ──────────────────────────────────────────
+     注意：不要用 title 文字匹配（文案一改规则就失效，之前就因此让
+     「返回经典模式」重新露出来）。这里按 DOM 结构定位：
+     .gufa-titlebar-actions 里依次是 [后端切换][新建工作区][…][返回经典模式]。
+     现在这些按钮已经在 client.js 里直接从渲染树移除，CSS 仅作二道保险。 */
   .gufa-titlebar-actions .gufa-btn[title^="AI 后端"] { display: none !important; }
-
-  /* 返回经典模式：title 以「退出古法编程」开头 */
-  .gufa-titlebar-actions .gufa-btn[title^="退出古法编程"] { display: none !important; }
-
-  /* 「新建工作区」与「选择工作区」对话框里的「新建工作区」是同一个动作
-     （都调用 createWorkspace），保留对话框内那个，隐藏工具栏重复入口。 */
   .gufa-titlebar-actions .gufa-btn[title="新建工作区"] { display: none !important; }
+
+  /* 返回经典模式：它是该容器里唯一带 arrow-left 图标的文字按钮。
+     同时兜住旧文案，避免以后改动又漏掉。 */
+  .gufa-titlebar-actions .gufa-btn[title^="退出古法编程"],
+  .gufa-titlebar-actions .gufa-btn[title^="关闭当前工作区"] { display: none !important; }
 </style>
 </head>
 <body data-ds-dark-theme="1">
