@@ -1,7 +1,7 @@
 {
   "name": "mayou-ide",
   "productName": "Mayou IDE",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "码友 IDE + opencode 后端",
   "main": "main.cjs",
   "author": "Mayou",

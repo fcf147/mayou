@@ -20184,6 +20184,20 @@ class SshSession {
 }
 
 // src/routes-rest.js
+function readAppVersion() {
+  try {
+    const here = import_node_path4.dirname(new URL("file:///D:/Desktop/self_codebuddy/codebuddy-standalone/src/routes-rest.js").pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+    for (const candidate of [import_node_path4.join(here, "..", "package.json"), import_node_path4.join(here, "package.json")]) {
+      if (!import_node_fs4.existsSync(candidate))
+        continue;
+      const pkg = JSON.parse(import_node_fs4.readFileSync(candidate, "utf-8"));
+      if (typeof pkg?.version === "string" && pkg.version !== "")
+        return pkg.version;
+    }
+  } catch {}
+  return "0.0.0";
+}
+var APP_VERSION = readAppVersion();
 function buildConfigFromProvider(state, temperature) {
   const store = state.providerStore;
   if (store === null || store === undefined)
@@ -20770,7 +20784,7 @@ function registerTerminalRoutes({ method }, state) {
 }
 function registerMiscRoutes({ method }, state) {
   method("dev.log", async () => ({ ok: true }));
-  method("dev.version", async () => ({ version: "0.1.0", standalone: true }));
+  method("dev.version", async () => ({ version: APP_VERSION, standalone: true }));
   const floatUnsupported = async () => {
     throw httpError4(501, "独立版不支持摸鱼模式", "UNSUPPORTED");
   };

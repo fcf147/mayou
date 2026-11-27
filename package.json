@@ -1,6 +1,6 @@
 {
   "name": "codebuddy-standalone",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "古法编程 IDE + opencode 后端，单一可执行程序",
   "type": "module",
   "main": "src/main.js",

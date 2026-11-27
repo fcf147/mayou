@@ -4,13 +4,32 @@
  * 全部对齐 dsh-gufa-code client.js 的真实调用契约（参数名与返回字段）。
  */
 import { readFile, writeFile, readdir, stat, mkdir, rm } from 'node:fs/promises'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, statSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve, relative, sep, basename } from 'node:path'
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 
 import { toNativePath } from './routes-fs.js'
 import { SshSession } from './ssh.js'
+
+/**
+ * 应用版本号：唯一来源是 app/package.json 的 version。
+ * 读不到时退回一个占位值，避免界面显示空白。
+ */
+function readAppVersion() {
+  try {
+    // 打包后 routes-rest.js 在 resources/app 里，package.json 与它同级
+    const here = dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+    for (const candidate of [join(here, '..', 'package.json'), join(here, 'package.json')]) {
+      if (!existsSync(candidate)) continue
+      const pkg = JSON.parse(readFileSync(candidate, 'utf-8'))
+      if (typeof pkg?.version === 'string' && pkg.version !== '') return pkg.version
+    }
+  } catch { /* ignore */ }
+  return '0.0.0'
+}
+
+const APP_VERSION = readAppVersion()
 
 /**
  * 从内嵌配置里解析出「可用模型清单」。
@@ -722,7 +741,7 @@ export function registerTerminalRoutes({ method }, state) {
 export function registerMiscRoutes({ method }, state) {
   // 前端遥测：静默吞掉
   method('dev.log', async () => ({ ok: true }))
-  method('dev.version', async () => ({ version: '0.1.0', standalone: true }))
+  method('dev.version', async () => ({ version: APP_VERSION, standalone: true }))
 
   // 摸鱼（整窗半透明悬浮层）：独立版不支持，明确返回不支持让前端隐藏入口
   const floatUnsupported = async () => { throw httpError(501, '独立版不支持摸鱼模式', 'UNSUPPORTED') }
