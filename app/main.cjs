@@ -234,11 +234,11 @@ async function boot() {
 
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
-    backgroundColor: '#1e1e1e',
+    backgroundColor: '#16181d',
     title: '古法编程',
-    // 隐藏原生菜单栏：界面里已有自定义标题栏（.gufa-titlebar），
-    // 原生「文件/编辑/视图/窗口」是重复的一层，而且白底跟深色界面割裂。
-    // 用 Alt 仍可临时唤出（Windows 默认行为），不损失功能。
+    // 无边框：界面里有自己的标题栏（.gufa-titlebar，带 app-region:drag），
+    // 系统标题栏会和它重复成两条。窗口控制按钮由界面绘制，走 IPC 调到主进程。
+    frame: false,
     autoHideMenuBar: true,
     // 关键：不要用 show:false 等 ready-to-show——该事件在加载失败时永不触发，
     // 会让窗口一直隐藏，表现为"双击完全没反应"。先显示，再加载。
@@ -273,6 +273,24 @@ async function boot() {
   } catch { /* ignore */ }
   logLine('BrowserWindow constructed, visible=' + win.isVisible())
 
+  // 最大化/还原状态变化时通知界面，让它切换按钮图标
+  try {
+    const notifyState = () => {
+      try {
+        if (win !== null && !win.isDestroyed() && win.webContents !== null) {
+          win.webContents.send('codebuddy:windowStateChanged', {
+            maximized: win.isMaximized(),
+            fullscreen: win.isFullScreen(),
+          })
+        }
+      } catch { /* ignore */ }
+    }
+    win.on('maximize', notifyState)
+    win.on('unmaximize', notifyState)
+    win.on('enter-full-screen', notifyState)
+    win.on('leave-full-screen', notifyState)
+  } catch { /* ignore */ }
+
   // 双保险：无论 ready-to-show 是否触发，5 秒后都确保窗口可见
   const forceShow = setTimeout(() => {
     try { if (win && !win.isDestroyed() && !win.isVisible()) { win.show(); logLine('forceShow after timeout') } } catch (e) { logLine('forceShow failed ' + e) }
@@ -291,6 +309,32 @@ async function boot() {
 
   // 摸鱼（全屏系统更新伪装）时的全屏切换 + 全局退出快捷键。
   // 全局注册 Ctrl+Alt+Q：即使焦点不在页面里也能退出，避免把用户困在全屏画面。
+  // 窗口控制（无边框模式下界面自己画按钮）
+  ipcMain.handle('codebuddy:windowControl', async (_event, action) => {
+    try {
+      if (win === null || win.isDestroyed()) return { ok: false, reason: 'no-window' }
+      if (action === 'minimize') win.minimize()
+      else if (action === 'maximize') {
+        if (win.isMaximized()) win.unmaximize()
+        else win.maximize()
+      } else if (action === 'close') win.close()
+      else return { ok: false, reason: 'unknown-action' }
+      return { ok: true, maximized: win.isMaximized() }
+    } catch (e) {
+      return { ok: false, reason: String(e) }
+    }
+  })
+
+  // 查询窗口状态（界面据此切换最大化/还原图标）
+  ipcMain.handle('codebuddy:windowState', async () => {
+    try {
+      if (win === null || win.isDestroyed()) return { ok: false }
+      return { ok: true, maximized: win.isMaximized(), fullscreen: win.isFullScreen() }
+    } catch (e) {
+      return { ok: false, reason: String(e) }
+    }
+  })
+
   // 主题切换时同步原生窗口外观（边框、标题栏、菜单）
   ipcMain.handle('codebuddy:setTheme', async (_event, theme) => {
     try {

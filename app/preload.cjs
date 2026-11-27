@@ -35,6 +35,34 @@ contextBridge.exposeInMainWorld('__setWindowTheme', async (theme) => {
   }
 })
 
+// 窗口控制（无边框模式）：minimize / maximize / close
+contextBridge.exposeInMainWorld('__windowControl', async (action) => {
+  try {
+    return await ipcRenderer.invoke('codebuddy:windowControl', action)
+  } catch {
+    return { ok: false, reason: 'ipc-error' }
+  }
+})
+
+contextBridge.exposeInMainWorld('__windowState', async () => {
+  try {
+    return await ipcRenderer.invoke('codebuddy:windowState')
+  } catch {
+    return { ok: false, reason: 'ipc-error' }
+  }
+})
+
+// 最大化状态变化订阅
+contextBridge.exposeInMainWorld('__onWindowState', (cb) => {
+  try {
+    const handler = (_e, payload) => { try { cb?.(payload) } catch { /* ignore */ } }
+    ipcRenderer.on('codebuddy:windowStateChanged', handler)
+    return () => ipcRenderer.removeListener('codebuddy:windowStateChanged', handler)
+  } catch {
+    return () => {}
+  }
+})
+
 // 原生菜单栏显示/隐藏
 contextBridge.exposeInMainWorld('__setMenuBar', async (show) => {
   try {

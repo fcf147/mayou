@@ -15520,6 +15520,21 @@ G.GufaApp = function GufaApp(props) {
   const theme = G.useTheme()
   // 设置页（全局，标题栏齿轮触发）
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // 窗口最大化状态（无边框模式下右上角按钮图标据此切换）
+  const [winMaximized, setWinMaximized] = useState(false)
+  useEffect(() => {
+    let disposed = false
+    void (async () => {
+      try {
+        const st = await window.__windowState?.()
+        if (!disposed && st?.ok === true) setWinMaximized(st.maximized === true)
+      } catch { /* ignore */ }
+    })()
+    const off = window.__onWindowState?.((payload) => {
+      try { setWinMaximized(payload?.maximized === true) } catch { /* ignore */ }
+    })
+    return () => { disposed = true; try { off?.() } catch { /* ignore */ } }
+  }, [])
   const problems = G.useProblems()
   const skinBackdrop = typeof G.useSkinBackdrop === 'function' ? G.useSkinBackdrop() : { available: false }
   const solidPalette = typeof G.usePalette === 'function' ? G.usePalette() : null
@@ -18243,6 +18258,21 @@ G.GufaApp = function GufaApp(props) {
           'data-active': ui.chatOpen ? '' : undefined,
           onClick: () => patchUi({ chatOpen: !ui.chatOpen }),
         }, h(G.Icon, { name: 'panel-right', size: 16 })),
+        /* 窗口控制：无边框模式下由界面自己画（右上角三个按钮） */
+        h('div', { className: 'gufa-winctrl' },
+          h('button', {
+            type: 'button', className: 'gufa-winbtn', title: '最小化',
+            onClick: () => void window.__windowControl?.('minimize'),
+          }, h('span', { className: 'gufa-winicon', 'data-kind': 'min' })),
+          h('button', {
+            type: 'button', className: 'gufa-winbtn', title: winMaximized ? '还原' : '最大化',
+            onClick: () => void window.__windowControl?.('maximize'),
+          }, h('span', { className: 'gufa-winicon', 'data-kind': winMaximized ? 'restore' : 'max' })),
+          h('button', {
+            type: 'button', className: 'gufa-winbtn', 'data-danger': '', title: '关闭',
+            onClick: () => void window.__windowControl?.('close'),
+          }, h('span', { className: 'gufa-winicon', 'data-kind': 'close' })),
+        ),
         moyuMode
           ? h('button', {
               type: 'button',

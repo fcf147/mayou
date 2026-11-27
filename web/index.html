@@ -263,6 +263,63 @@
   html[data-gufa-density="compact"] .gufa-chat-bar { height: 30px !important; }
   html[data-gufa-density="compact"] .gufa-tab { height: 28px !important; }
   html[data-gufa-density="compact"] .gufa-set-row { padding: 7px 0 !important; }
+
+  /* ── 无边框窗口的自绘控制按钮 ──────────────────────────────────────
+     右上角三个：最小化 / 最大化 / 关闭。样式对齐 Windows 11。 */
+  .gufa-winctrl {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+    margin-left: 6px;
+    -webkit-app-region: no-drag;
+  }
+  .gufa-winbtn {
+    width: 46px;
+    height: 100%;
+    min-height: 32px;
+    border: 0;
+    background: transparent;
+    color: var(--gufa-text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+    transition: background 80ms;
+  }
+  .gufa-winbtn:hover { background: var(--gufa-hover); color: var(--gufa-text); }
+  .gufa-winbtn[data-danger]:hover { background: #c42b1c; color: #fff; }
+
+  /* 用纯 CSS 画图标，避免依赖图标库 */
+  .gufa-winicon { display: block; position: relative; width: 10px; height: 10px; }
+  /* 最小化：一条横线 */
+  .gufa-winicon[data-kind="min"]:before {
+    content: ''; position: absolute; left: 0; top: 5px; width: 10px; height: 1px;
+    background: currentColor;
+  }
+  /* 最大化：一个方框 */
+  .gufa-winicon[data-kind="max"]:before {
+    content: ''; position: absolute; inset: 0; border: 1px solid currentColor;
+  }
+  /* 还原：两个重叠方框 */
+  .gufa-winicon[data-kind="restore"]:before {
+    content: ''; position: absolute; left: 0; top: 2px; width: 8px; height: 8px;
+    border: 1px solid currentColor;
+  }
+  .gufa-winicon[data-kind="restore"]:after {
+    content: ''; position: absolute; left: 2px; top: 0; width: 8px; height: 8px;
+    border: 1px solid currentColor; border-bottom: 0; border-right: 0;
+  }
+  /* 关闭：一个叉 */
+  .gufa-winicon[data-kind="close"]:before,
+  .gufa-winicon[data-kind="close"]:after {
+    content: ''; position: absolute; left: 0; top: 4px; width: 10px; height: 1px;
+    background: currentColor;
+  }
+  .gufa-winicon[data-kind="close"]:before { transform: rotate(45deg); }
+  .gufa-winicon[data-kind="close"]:after { transform: rotate(-45deg); }
+
+  /* 无边框窗口：整个标题栏可拖拽，按钮区除外（已有 .gufa-titlebar 的 drag 规则） */
+  html[data-gufa-frameless] .gufa-titlebar { -webkit-app-region: drag; }
 </style>
 </head>
 <body data-ds-dark-theme="1">
