@@ -1,0 +1,18 @@
+{
+  "model": "kilo/kilo-auto/free",
+  "small_model": "kilo/kilo-auto/free",
+  "providers": {
+    "kilo": {
+      "name": "Kilo AI (free pool)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://api.kilo.ai/api/gateway"
+      },
+      "models": {
+        "kilo-auto/free": {
+          "name": "Kilo Auto Free"
+        }
+      }
+    }
+  }
+}

@@ -19,6 +19,9 @@ export const EMBEDDED_OPENCODE_CONFIG = await (async () => {
     const { readFileSync } = await import('node:fs')
     const { homedir } = await import('node:os')
     const { join } = await import('node:path')
+    // 优先用仓库自带的脱敏配置（不含明文密钥），回落到用户本机配置
+    const local = new URL('../web/opencode.json', import.meta.url)
+    try { return readFileSync(local, 'utf-8') } catch { /* 回落到用户配置 */ }
     const p = join(homedir(), '.config', 'opencode', 'opencode.json')
     return readFileSync(p, 'utf-8')
   } catch {

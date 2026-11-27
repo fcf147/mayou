@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>古法编程 · opencode</title>
+<title>古法编程</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e1e; }
   #root { height: 100%; }
@@ -175,9 +175,52 @@
     inject(owner, cb) { const e = cb(); return typeof e === 'function' ? e : noop },
     register(options, component) { slots.push({ options, component }); return noop },
   }
+  /* ── 文案覆写：独立版只接一个后端，界面不该出现 DSH / DeepSeek / opencode ──
+     不改 client.js（会被上游构建覆盖），而是在宿主 locale 层查表时替换。
+     只换"用户能看到的句子"，内部标识（localStorage key、CSS 变量、MIME）保持原样。 */
+  const TEXT_REWRITE = [
+    ['未连接到 DSH 会话，暂用内置轻量对话', 'AI 助手已就绪'],
+    ['未连接到 DSH 会话', 'AI 助手'],
+    ['已连接 DSH 会话', 'AI 助手已连接'],
+    ['DSH 会话', 'AI 会话'],
+    ['退出古法编程，回到 DSH 经典界面', '关闭工作区'],
+    ['DSH session', 'AI session'],
+    ['Connected to the DSH session', 'AI assistant connected'],
+    ['Not connected to a DSH session — using the built-in lightweight chat', 'AI assistant ready'],
+    ['Not connected to a DSH session', 'AI assistant'],
+    ['Leave Gufa Code and return to the classic DSH UI', 'Close workspace'],
+    ['插件已升级：当前 Host 仍是旧版本。AI 对话与编辑器已可用；请退出并重新打开 DeepSeek Harness 以启用真实终端。',
+     '组件已更新。AI 对话与编辑器可用；重启本程序以启用终端。'],
+    ['Plugin upgraded: the Host is still an older build. The editor and AI chat already work; quit and reopen DeepSeek Harness to enable the real terminal.',
+     'Components updated. Editor and AI chat work; restart this app to enable the terminal.'],
+    ['AI 后端：点击切换 DSH / opencode', 'AI 后端'],
+    ['opencode 请求执行：', 'AI 请求执行：'],
+    ['opencode / bash', 'builtin / bash'],
+    ['摸鱼模式需要「辅助功能」权限才能读取/跟随其他 App 的窗口位置和大小（只读窗口信息，不录屏）。请在「系统设置 → 隐私与安全性 → 辅助功能」里打开 **DeepSeek Harness** 的开关（改完可能需要重启一次 DSH），然后点「重试」。',
+     '摸鱼模式需要「辅助功能」权限才能跟随其他窗口的位置和大小（只读窗口信息，不录屏）。请在系统设置的隐私与安全性里打开本程序的开关，然后点「重试」。'],
+  ]
+
+  /** 把一句话里残留的品牌词做最后一道兜底替换。 */
+  function sanitizeText(value) {
+    if (typeof value !== 'string') return value
+    let out = value
+    for (const [from, to] of TEXT_REWRITE) {
+      if (out.includes(from)) out = out.split(from).join(to)
+    }
+    // 兜底：去掉零散出现的品牌词，避免遗漏的死角
+    out = out
+      .replace(/DeepSeek\s*Harness/gi, '本程序')
+      .replace(/\bDSH\b/g, 'AI')
+      .replace(/\bopencode\b/gi, 'AI')
+      .replace(/dsh-gufa-code/gi, '古法编程')
+    return out
+  }
+
   const localeApi = {
     register(ns, dicts) { window.__locale = { ns, dicts }; return noop },
-    bind() { return (key) => window.__locale?.dicts?.zh?.[key] ?? key },
+    bind() {
+      return (key) => sanitizeText(window.__locale?.dicts?.zh?.[key] ?? key)
+    },
     subscribe() { return noop },
   }
 

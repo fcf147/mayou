@@ -139,8 +139,8 @@ const DICT_ZH = {
   'panel.label': '古法编程',
   'panel.enterHint': '一键进入古法编程 IDE',
   'dock.title': '古法 AI',
-  'dock.sub': 'DSH 会话',
-  'dock.live': '已连接 DSH 会话',
+  'dock.sub': 'AI 会话',
+  'dock.live': 'AI 助手已连接',
   'dock.newSession': '新建会话',
   'dock.sessions': '切换会话（当前工作区）',
   'session.status.running': '进行中',
@@ -186,9 +186,9 @@ const DICT_ZH = {
   'editorKeys.rename': '重命名符号',
   'dock.fullConversation': '打开完整对话',
   'dock.collapse': '收起 AI 面板',
-  'dock.missingTitle': '未连接到 DSH 会话',
+  'dock.missingTitle': 'AI 助手',
   'dock.missingHint': '未找到官方会话面板（可能没有选中会话）。点击「新建会话」，或「打开完整对话」后重试。',
-  'dock.missingNotice': '未连接到 DSH 会话，暂用内置轻量对话',
+  'dock.missingNotice': 'AI 助手已就绪',
   'dock.retry': '重试连接',
   'app.title': '古法编程',
   'app.subtitle': 'GUFA CODE',
@@ -205,7 +205,7 @@ const DICT_ZH = {
   'app.openProject': '选择工作区',
   'app.refresh': '刷新',
   'app.exit': '返回经典模式',
-  'app.exitHint': '退出古法编程，回到 DSH 经典界面',
+  'app.exitHint': '关闭当前工作区',
   'app.openFolder': '打开文件夹',
   'app.noProject': '尚未打开工作区',
   'app.noProjectHint': '选择一个工作区，或新建一个工作区，开始古法编程。',
@@ -218,7 +218,7 @@ const DICT_ZH = {
   'app.loading': '加载中…',
   'app.error': '出错了',
   'app.retry': '重试',
-  'app.hostStale': '插件已升级：当前 Host 仍是旧版本。AI 对话与编辑器已可用；请退出并重新打开 DeepSeek Harness 以启用真实终端。',
+  'app.hostStale': '组件已更新。AI 对话与编辑器可用；重启本程序以启用终端。',
   'app.backdropOn': '开启梁圣背景图',
   'app.backdropOff': '关闭梁圣背景图',
   'app.backdropMissing': '未检测到梁圣皮肤背景（在设置中开启皮肤后可用）',
@@ -417,8 +417,8 @@ const DICT_EN = {
   'panel.label': 'Gufa Code',
   'panel.enterHint': 'Open the Gufa Code IDE',
   'dock.title': 'Gufa AI',
-  'dock.sub': 'DSH session',
-  'dock.live': 'Connected to the DSH session',
+  'dock.sub': 'AI session',
+  'dock.live': 'AI assistant connected',
   'dock.newSession': 'New session',
   'dock.sessions': 'Switch session (current workspace)',
   'session.status.running': 'Running',
@@ -464,9 +464,9 @@ const DICT_EN = {
   'editorKeys.rename': 'Rename symbol',
   'dock.fullConversation': 'Open full conversation',
   'dock.collapse': 'Collapse AI panel',
-  'dock.missingTitle': 'Not connected to a DSH session',
+  'dock.missingTitle': 'AI assistant',
   'dock.missingHint': 'The official conversation panel was not found (maybe no session is selected). Press “New session”, or “Open full conversation” and retry.',
-  'dock.missingNotice': 'Not connected to a DSH session — using the built-in lightweight chat',
+  'dock.missingNotice': 'AI assistant ready',
   'dock.retry': 'Retry connection',
   'app.title': 'Gufa Code',
   'app.subtitle': 'CLASSIC CODING',
@@ -474,7 +474,7 @@ const DICT_EN = {
   'app.openProject': 'Choose workspace',
   'app.refresh': 'Refresh',
   'app.exit': 'Classic mode',
-  'app.exitHint': 'Leave Gufa Code and return to the classic DSH UI',
+  'app.exitHint': 'Close current workspace',
   'app.openFolder': 'Open folder',
   'app.noProject': 'No workspace opened',
   'app.noProjectHint': 'Choose a workspace or create a new one to start classic coding.',
@@ -487,7 +487,7 @@ const DICT_EN = {
   'app.loading': 'Loading…',
   'app.error': 'Something went wrong',
   'app.retry': 'Retry',
-  'app.hostStale': 'Plugin upgraded: the Host is still an older build. The editor and AI chat already work; quit and reopen DeepSeek Harness to enable the real terminal.',
+  'app.hostStale': 'Components updated. Editor and AI chat work; restart this app to enable the terminal.',
   'app.backdropOn': 'Show the Liang skin backdrop',
   'app.backdropOff': 'Hide the Liang skin backdrop',
   'app.backdropMissing': 'Liang skin backdrop not detected (enable the skin in Settings)',
@@ -7225,8 +7225,10 @@ G.ChatPanel = function ChatPanel(props) {
           const value = await G.api(G.infoMethod())
           if (cancelled) return
           if (G.getBackend() === 'opencode') {
-            const bin = value !== null && typeof value === 'object' && typeof value.bin === 'string' ? value.bin : 'opencode'
-            setInfo({ provider: 'opencode', model: bin.split(/[\/]/).pop() || 'opencode', ready: value?.ready === true })
+            // 界面只展示模型名，不显示后端品牌 / 可执行文件路径
+            const model = value !== null && typeof value === 'object' && typeof value.model === 'string' ? value.model : ''
+            const provider = value !== null && typeof value === 'object' && typeof value.provider === 'string' ? value.provider : ''
+            setInfo({ provider, model, ready: value?.ready === true })
           } else {
             setInfo({
               provider: value !== null && typeof value === 'object' && typeof value.provider === 'string' ? value.provider : '',
@@ -7402,7 +7404,7 @@ G.ChatPanel = function ChatPanel(props) {
         const diffText = Array.isArray(event.diff) && event.diff.length > 0
           ? event.diff.map((d) => `${d.path}: ${d.newText}`).join('\n')
           : ''
-        const allowed = window.confirm(`opencode 请求执行：${tool}\n${diffText}\n\n允许本次执行？`)
+        const allowed = window.confirm(`AI 请求执行：${tool}\n${diffText}\n\n允许本次执行？`)
         void G.api('opencode.permission', { requestId, decision: allowed ? 'once' : 'reject' }).catch(() => undefined)
         return
       }
@@ -15960,15 +15962,7 @@ G.GufaApp = function GufaApp(props) {
       h(
         'div',
         { className: 'gufa-titlebar-actions' },
-        h(
-          G.Button,
-          {
-            icon: 'chevron-down',
-            title: 'AI 后端：点击切换 DSH / opencode',
-            onClick: () => setAgentBackend(agentBackend === 'opencode' ? 'dsh' : 'opencode'),
-          },
-          agentBackend === 'opencode' ? 'opencode' : 'DSH',
-        ),
+        // 独立版只接一个后端，不提供「切换后端」入口（也不显示后端品牌名）
         moyuMode
           ? h(
               'label',
@@ -16456,7 +16450,7 @@ G.GufaApp = function GufaApp(props) {
                     'div',
                     { className: 'gufa-float-permission' },
                     h('div', { className: 'gufa-float-permission-title' }, '需要「辅助功能」权限'),
-                    h('div', { className: 'gufa-hint' }, '摸鱼模式需要「辅助功能」权限才能读取/跟随其他 App 的窗口位置和大小（只读窗口信息，不录屏）。请在「系统设置 → 隐私与安全性 → 辅助功能」里打开 **DeepSeek Harness** 的开关（改完可能需要重启一次 DSH），然后点「重试」。'),
+                    h('div', { className: 'gufa-hint' }, '摸鱼模式需要「辅助功能」权限才能跟随其他窗口的位置和大小（只读窗口信息，不录屏）。请在系统设置的隐私与安全性里打开本程序的开关，然后点「重试」。'),
                     h(
                       'div',
                       { className: 'gufa-row', style: { gap: 8, marginTop: 12, flexWrap: 'wrap' } },

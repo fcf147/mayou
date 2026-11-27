@@ -13,6 +13,38 @@ import { toNativePath } from './routes-fs.js'
 
 /* ── chat：把 G.stream('chat.stream') 接到 opencode 后端 ────────────────── */
 
+/**
+ * 从内嵌配置里读出「模型显示名」，供界面展示。
+ * 界面上不该出现后端品牌，所以只取模型名；优先级：
+ *   providers.<x>.models.<model>.name  >  model 字段本身
+ */
+function readModelName(state) {
+  const raw = state.embeddedConfig
+  if (typeof raw !== 'string' || raw.trim() === '') return 'default'
+  try {
+    const cfg = JSON.parse(raw)
+    const modelId = typeof cfg.model === 'string' ? cfg.model : ''
+    // 去掉 provider 前缀（kilo/kilo-auto/free -> kilo-auto/free）
+    const bare = modelId.includes('/') ? modelId.slice(modelId.indexOf('/') + 1) : modelId
+
+    // 在 providers 里找匹配的 name
+    const providers = cfg.providers !== null && typeof cfg.providers === 'object' ? cfg.providers : {}
+    for (const entry of Object.values(providers)) {
+      const models = entry?.models
+      if (models === null || typeof models !== 'object') continue
+      for (const [key, info] of Object.entries(models)) {
+        if (key === bare || key === modelId || `${modelId}`.endsWith(key)) {
+          if (typeof info?.name === 'string' && info.name !== '') return info.name
+        }
+      }
+    }
+    if (bare !== '') return bare
+    return 'default'
+  } catch {
+    return 'default'
+  }
+}
+
 export function registerChatRoutes(api, state, bridge) {
   const { method, stream } = api
 
@@ -20,10 +52,11 @@ export function registerChatRoutes(api, state, bridge) {
   method('chat.info', async () => {
     const found = bridge.findOpencodeBin()
     return {
-      provider: 'opencode',
-      model: 'kilo-auto/free',
+      // provider 留空：界面上不显示后端品牌名
+      provider: '',
+      // model 显示真实模型名，而不是二进制路径
+      model: readModelName(state),
       ready: found !== null,
-      bin: found === null ? null : found.bin,
     }
   })
 
@@ -34,7 +67,7 @@ export function registerChatRoutes(api, state, bridge) {
   stream('chat.stream', async (body, { send, close }) => {
     const found = bridge.findOpencodeBin()
     if (found === null) {
-      send({ type: 'error', message: '未找到 opencode CLI', code: 'NO_OPENCODE_BIN' })
+      send({ type: 'error', message: '未找到 AI 运行时', code: 'NO_OPENCODE_BIN' })
       close()
       return
     }

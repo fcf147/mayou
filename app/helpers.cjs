@@ -875,21 +875,47 @@ var import_node_fs3 = require("node:fs");
 var import_node_path3 = require("node:path");
 var import_node_child_process3 = require("node:child_process");
 var import_node_os = require("node:os");
+function readModelName(state) {
+  const raw = state.embeddedConfig;
+  if (typeof raw !== "string" || raw.trim() === "")
+    return "default";
+  try {
+    const cfg = JSON.parse(raw);
+    const modelId = typeof cfg.model === "string" ? cfg.model : "";
+    const bare = modelId.includes("/") ? modelId.slice(modelId.indexOf("/") + 1) : modelId;
+    const providers = cfg.providers !== null && typeof cfg.providers === "object" ? cfg.providers : {};
+    for (const entry of Object.values(providers)) {
+      const models = entry?.models;
+      if (models === null || typeof models !== "object")
+        continue;
+      for (const [key, info] of Object.entries(models)) {
+        if (key === bare || key === modelId || `${modelId}`.endsWith(key)) {
+          if (typeof info?.name === "string" && info.name !== "")
+            return info.name;
+        }
+      }
+    }
+    if (bare !== "")
+      return bare;
+    return "default";
+  } catch {
+    return "default";
+  }
+}
 function registerChatRoutes(api, state, bridge) {
   const { method, stream } = api;
   method("chat.info", async () => {
     const found = bridge.findOpencodeBin();
     return {
-      provider: "opencode",
-      model: "kilo-auto/free",
-      ready: found !== null,
-      bin: found === null ? null : found.bin
+      provider: "",
+      model: readModelName(state),
+      ready: found !== null
     };
   });
   stream("chat.stream", async (body, { send, close }) => {
     const found = bridge.findOpencodeBin();
     if (found === null) {
-      send({ type: "error", message: "未找到 opencode CLI", code: "NO_OPENCODE_BIN" });
+      send({ type: "error", message: "未找到 AI 运行时", code: "NO_OPENCODE_BIN" });
       close();
       return;
     }
@@ -1528,12 +1554,41 @@ function registerCoreRoutes(api, state) {
 function registerGitRoutes(api, state) {
   registerGitRoutes2(api, state);
 }
+function readModelNameFrom(state) {
+  const raw = state?.embeddedConfig;
+  if (typeof raw !== "string" || raw.trim() === "")
+    return "default";
+  try {
+    const cfg = JSON.parse(raw);
+    const modelId = typeof cfg.model === "string" ? cfg.model : "";
+    const bare = modelId.includes("/") ? modelId.slice(modelId.indexOf("/") + 1) : modelId;
+    const providers = cfg.providers !== null && typeof cfg.providers === "object" ? cfg.providers : {};
+    for (const entry of Object.values(providers)) {
+      const models = entry?.models;
+      if (models === null || typeof models !== "object")
+        continue;
+      for (const [key, info] of Object.entries(models)) {
+        if (key === bare || key === modelId || String(modelId).endsWith(key)) {
+          if (typeof info?.name === "string" && info.name !== "")
+            return info.name;
+        }
+      }
+    }
+    return bare !== "" ? bare : "default";
+  } catch {
+    return "default";
+  }
+}
 function registerOpencodeRoutes(api, state, bridge) {
   const { method, stream } = api;
   registerChatRoutes(api, state, bridge);
   method("opencode.info", async () => {
     const found = bridge.findOpencodeBin();
-    return { ready: found !== null, bin: found === null ? null : found.bin };
+    return {
+      ready: found !== null,
+      provider: "",
+      model: readModelNameFrom(state)
+    };
   });
   method("opencode.permission", async (body) => {
     const id = Number(body?.requestId);
@@ -1549,7 +1604,7 @@ function registerOpencodeRoutes(api, state, bridge) {
   stream("opencode.stream", async (body, { send, close, signal }) => {
     const found = bridge.findOpencodeBin();
     if (found === null) {
-      send({ type: "error", message: "未找到 opencode CLI", code: "NO_OPENCODE_BIN" });
+      send({ type: "error", message: "未找到 AI 运行时", code: "NO_OPENCODE_BIN" });
       close();
       return;
     }
@@ -1600,7 +1655,7 @@ ${ctxSel.content}
         })
       });
     } catch (error) {
-      send({ type: "error", message: `opencode 失败：${error?.message ?? error}`, code: "OPENCODE_ERROR" });
+      send({ type: "error", message: `AI 请求失败：${error?.message ?? error}`, code: "OPENCODE_ERROR" });
     } finally {
       close();
     }

@@ -32,7 +32,7 @@ logLine('resourcesPath=' + (process.resourcesPath || '(none)'))
 logLine('ELECTRON_RUN_AS_NODE=' + String(process.env.ELECTRON_RUN_AS_NODE))
 
 // ---- 虚拟 GPU 兼容：必须在 ready 之前调用 ----
-const { app, BrowserWindow, dialog, shell, ipcMain } = require('electron')
+const { app, BrowserWindow, dialog, shell, ipcMain, Menu } = require('electron')
 try {
   app.disableHardwareAcceleration()
   logLine('disableHardwareAcceleration OK')
@@ -77,6 +77,63 @@ function findResource(name) {
 let win = null
 let serverInfo = null
 
+/**
+ * 中文菜单：Electron 默认菜单是英文（File / Edit / View / Window），
+ * 独立版面向中文用户，这里换成本地化的一套，并去掉与产品无关的项。
+ */
+function buildMenu() {
+  const devTools = { role: 'toggleDevTools', label: '开发者工具' }
+  const template = [
+    {
+      label: '文件',
+      submenu: [
+        { label: '新建窗口', accelerator: 'CmdOrCtrl+Shift+N', click: () => { /* 单窗口 */ } },
+        { type: 'separator' },
+        { label: '关闭窗口', accelerator: 'CmdOrCtrl+W', click: () => { try { win?.close() } catch { /* ignore */ } } },
+        { label: '退出', accelerator: 'CmdOrCtrl+Q', click: () => { app.quit() } },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新加载' },
+        { role: 'forceReload', label: '强制重新加载' },
+        devTools,
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'zoom', label: '缩放' },
+        { label: '重新打开上次工作区', click: () => { try { win?.webContents.reload() } catch { /* ignore */ } } },
+      ],
+    },
+  ]
+  try {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+    logLine('menu installed (zh)')
+  } catch (e) { logLine('menu install failed: ' + e) }
+}
+
 async function boot() {
   logLine('boot() begin')
 
@@ -98,7 +155,19 @@ async function boot() {
   }
   if (startRoot === null) startRoot = app.getPath('documents')
 
-  const { api, state } = server.createApp({ root: path.resolve(startRoot) })
+  // 内嵌模型配置：AI 后端启动时需要它（缺了会退化到空配置，模型不可用）
+  let embeddedConfig = null
+  const cfgPath = findResource('opencode.json')
+  try {
+    if (fs.existsSync(cfgPath)) {
+      embeddedConfig = fs.readFileSync(cfgPath, 'utf-8')
+      logLine('embeddedConfig loaded from ' + cfgPath + ' (' + embeddedConfig.length + ' bytes)')
+    } else {
+      logLine('embeddedConfig NOT FOUND at ' + cfgPath)
+    }
+  } catch (e) { logLine('embeddedConfig read failed: ' + e) }
+
+  const { api, state } = server.createApp({ root: path.resolve(startRoot), embeddedConfig })
   logLine('createApp OK root=' + state.root)
 
   // 前端每次 project.open 成功后就记下来，供下次启动恢复
@@ -158,7 +227,7 @@ async function boot() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
     backgroundColor: '#1e1e1e',
-    title: '古法编程 · opencode',
+    title: '古法编程',
     // 关键：不要用 show:false 等 ready-to-show——该事件在加载失败时永不触发，
     // 会让窗口一直隐藏，表现为"双击完全没反应"。先显示，再加载。
     show: true,
@@ -207,6 +276,7 @@ async function boot() {
 
 app.whenReady().then(() => {
   logLine('app ready')
+  buildMenu()
   return boot()
 }).catch((e) => {
   const detail = e && e.stack ? e.stack : String(e)

@@ -106,6 +106,32 @@ export function registerGitRoutes(api, state) {
   registerGitRoutes2(api, state)
 }
 
+/* ── 模型显示名 ────────────────────────────────────────────────────────── */
+
+/** 从内嵌配置里取出模型显示名（界面只展示模型，不暴露后端品牌）。 */
+function readModelNameFrom(state) {
+  const raw = state?.embeddedConfig
+  if (typeof raw !== 'string' || raw.trim() === '') return 'default'
+  try {
+    const cfg = JSON.parse(raw)
+    const modelId = typeof cfg.model === 'string' ? cfg.model : ''
+    const bare = modelId.includes('/') ? modelId.slice(modelId.indexOf('/') + 1) : modelId
+    const providers = cfg.providers !== null && typeof cfg.providers === 'object' ? cfg.providers : {}
+    for (const entry of Object.values(providers)) {
+      const models = entry?.models
+      if (models === null || typeof models !== 'object') continue
+      for (const [key, info] of Object.entries(models)) {
+        if (key === bare || key === modelId || String(modelId).endsWith(key)) {
+          if (typeof info?.name === 'string' && info.name !== '') return info.name
+        }
+      }
+    }
+    return bare !== '' ? bare : 'default'
+  } catch {
+    return 'default'
+  }
+}
+
 /* ── opencode ──────────────────────────────────────────────────────────── */
 
 export function registerOpencodeRoutes(api, state, bridge) {
@@ -115,7 +141,12 @@ export function registerOpencodeRoutes(api, state, bridge) {
   registerChatRoutes(api, state, bridge)
   method('opencode.info', async () => {
     const found = bridge.findOpencodeBin()
-    return { ready: found !== null, bin: found === null ? null : found.bin }
+    // 界面读 model 显示模型名；provider 留空避免露出后端品牌；bin 不再返回给界面
+    return {
+      ready: found !== null,
+      provider: '',
+      model: readModelNameFrom(state),
+    }
   })
 
   method('opencode.permission', async (body) => {
@@ -132,7 +163,7 @@ export function registerOpencodeRoutes(api, state, bridge) {
   stream('opencode.stream', async (body, { send, close, signal }) => {
     const found = bridge.findOpencodeBin()
     if (found === null) {
-      send({ type: 'error', message: '未找到 opencode CLI', code: 'NO_OPENCODE_BIN' })
+      send({ type: 'error', message: '未找到 AI 运行时', code: 'NO_OPENCODE_BIN' })
       close()
       return
     }
@@ -186,7 +217,7 @@ export function registerOpencodeRoutes(api, state, bridge) {
         }),
       })
     } catch (error) {
-      send({ type: 'error', message: `opencode 失败：${error?.message ?? error}`, code: 'OPENCODE_ERROR' })
+      send({ type: 'error', message: `AI 请求失败：${error?.message ?? error}`, code: 'OPENCODE_ERROR' })
     } finally {
       close()
     }
