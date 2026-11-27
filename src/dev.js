@@ -27,7 +27,11 @@ const root = resolve(/^\/[a-zA-Z](\/|$)/.test(rawRoot)
   ? rawRoot.replace(/^\/([a-zA-Z])(\/.*)?$/, (_, d, rest) => `${d.toUpperCase()}:${rest ?? '\\'}`)
   : rawRoot)
 
-const { api, state } = createApp({ root })
+// 独立版自带 SSH 主机存储（开发时放项目内的 .codebuddy-home）
+const { SshStore } = await import('./ssh-store.js')
+const sshStore = new SshStore(resolve(root, '.codebuddy-home'))
+
+const { api, state } = createApp({ root, sshStore })
 registerCoreRoutes(api, state)
 registerGitRoutes(api, state)
 registerOpencodeRoutes(api, state, bridge)

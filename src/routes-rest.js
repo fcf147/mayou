@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 
 import { toNativePath } from './routes-fs.js'
+import { SshSession } from './ssh.js'
 
 /* ── chat：把 G.stream('chat.stream') 接到 opencode 后端 ────────────────── */
 
@@ -538,20 +539,39 @@ export function registerTerminalRoutes({ method }, state) {
     const data = typeof body?.data === 'string' ? body.data : ''
     const t = sessions.get(id)
     if (t === undefined) throw httpError(404, '终端不存在', 'ENOENT')
+    // SSH 会话：写进 ssh 通道
+    if (t.ssh !== undefined && t.ssh !== null) {
+      const ok = t.ssh.write(data)
+      if (!ok) throw httpError(409, 'SSH 会话尚未就绪', 'SSH_NOT_READY')
+      return { ok: true, kind: 'ssh' }
+    }
     t.proc.stdin?.write(data)
-    return { ok: true }
+    return { ok: true, kind: 'local' }
   })
 
   method('terminal.resize', async (body) => {
-    // child_process 无法真正 resize PTY；记录即可，不报错
-    return { ok: true }
+    const id = String(body?.id ?? '')
+    const cols = Number(body?.cols)
+    const rows = Number(body?.rows)
+    const t = sessions.get(id)
+    // SSH 会话支持真正的窗口大小同步
+    if (t?.ssh !== undefined && t.ssh !== null) {
+      if (Number.isFinite(cols) && Number.isFinite(rows)) t.ssh.resize(cols, rows)
+      return { ok: true, kind: 'ssh' }
+    }
+    return { ok: true, kind: 'local' }
   })
 
   method('terminal.close', async (body) => {
     const id = String(body?.id ?? '')
     const t = sessions.get(id)
     if (t !== undefined) {
-      try { t.proc.kill() } catch { /* ignore */ }
+      if (t.ssh !== undefined && t.ssh !== null) {
+        t.ssh.close()
+        state.sshSessions.delete(id)
+      } else {
+        try { t.proc.kill() } catch { /* ignore */ }
+      }
       sessions.delete(id)
     }
     return { ok: true }
@@ -611,33 +631,87 @@ export function registerMiscRoutes({ method }, state) {
   // 工作区外的新窗口：独立版不支持（单窗口）
   method('app.newWindow', async () => { throw httpError(501, '独立版只支持单窗口', 'UNSUPPORTED') })
 
-  // SSH 主机列表：读 ~/.ssh/config
+  // ── SSH：完全自带主机列表，不读系统 ~/.ssh/config ──
+
+  /** 主机列表（来自软件内存储）。 */
   method('ssh.hosts', async () => {
-    const cfg = join(homedir(), '.ssh', 'config')
-    if (!existsSync(cfg)) return { hosts: [] }
-    const text = await readFile(cfg, 'utf-8')
-    const hosts = []
-    let cur = null
-    for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim()
-      if (line === '' || line.startsWith('#')) continue
-      const m = line.match(/^Host\s+(.+)$/i)
-      if (m) {
-        const names = m[1].split(/\s+/).filter((n) => !n.includes('*') && !n.includes('?'))
-        cur = names.length > 0 ? { name: names[0], hostName: names[0], user: null, port: null } : null
-        if (cur !== null) hosts.push(cur)
-        continue
-      }
-      if (cur === null) continue
-      const hm = line.match(/^HostName\s+(.+)$/i)
-      const um = line.match(/^User\s+(.+)$/i)
-      const pm = line.match(/^Port\s+(\d+)$/i)
-      if (hm) cur.hostName = hm[1].trim()
-      if (um) cur.user = um[1].trim()
-      if (pm) cur.port = Number(pm[1])
+    try {
+      return { hosts: state.sshStore.list() }
+    } catch (error) {
+      throw httpError(500, '读取 SSH 主机失败：' + String(error?.message ?? error), 'SSH_STORE')
     }
-    return { hosts }
   })
+
+  /** 新增/更新主机。body: { alias, host, port, user, authType, password, remember, keyPath } */
+  method('ssh.save', async (body) => {
+    try {
+      return state.sshStore.upsert(body ?? {})
+    } catch (error) {
+      throw httpError(400, String(error?.message ?? error), 'SSH_SAVE')
+    }
+  })
+
+  method('ssh.remove', async (body) => {
+    const alias = typeof body?.alias === 'string' ? body.alias : ''
+    if (alias === '') throw httpError(400, '缺少 alias', 'BAD_INPUT')
+    return state.sshStore.remove(alias)
+  })
+
+  /**
+   * 建立内置 SSH 会话。
+   * body: { alias? | host, port?, user?, password?, keyPath?, keyText?, cols, rows }
+   * 返回 { id }：这个 id 就是一个终端，直接走 terminal-stream / input / resize。
+   */
+  method('ssh.connect', async (body) => {
+    const alias = typeof body?.alias === 'string' ? body.alias : ''
+    // 优先用软件内存储的凭据
+    const saved = alias !== '' ? state.sshStore.credentials(alias) : null
+
+    const host = saved?.host ?? (typeof body?.host === 'string' ? body.host : '')
+    if (host === '') throw httpError(400, '缺少主机：请提供 alias 或 host', 'BAD_INPUT')
+
+    const session = new SshSession({ alias: alias !== '' ? alias : host, host })
+    state.sshSessions.set(session.id, session)
+    state.terminals.set(session.id, session.term)
+
+    try {
+      await session.connect({
+        host,
+        port: Number(body?.port) || saved?.port || 22,
+        username: typeof body?.user === 'string' && body.user !== ''
+          ? body.user
+          : (saved?.user ?? undefined),
+        // 显式传入的密码优先，其次用存储里解出来的
+        password: typeof body?.password === 'string' && body.password !== ''
+          ? body.password
+          : (saved?.password !== '' ? saved?.password : undefined),
+        privateKeyPath: typeof body?.keyPath === 'string' && body.keyPath !== ''
+          ? body.keyPath
+          : (saved?.keyPath !== '' ? saved?.keyPath : undefined),
+        // 也支持直接粘贴私钥内容
+        privateKey: typeof body?.keyText === 'string' && body.keyText !== '' ? body.keyText : undefined,
+        passphrase: typeof body?.passphrase === 'string' ? body.passphrase : undefined,
+        cols: Number(body?.cols) || 80,
+        rows: Number(body?.rows) || 24,
+      })
+    } catch (error) {
+      state.sshSessions.delete(session.id)
+      state.terminals.delete(session.id)
+      throw httpError(502, `连接 ${host} 失败：${String(error?.message ?? error)}`, 'SSH_CONNECT')
+    }
+
+    return { id: session.id, host, alias: session.info.alias }
+  })
+
+  /** 列出当前 SSH 会话（调试用，前端暂不用）。 */
+  method('ssh.sessions', async () => ({
+    sessions: [...state.sshSessions.values()].map((s) => ({
+      id: s.id,
+      host: s.info.host,
+      alias: s.info.alias,
+      ready: s.ready,
+    })),
+  }))
 
   // 代码智能：独立版没有 LSP，返回空结果而不是报错
   method('lsp.warm', async () => ({ ok: true, supported: false }))

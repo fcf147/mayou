@@ -35,6 +35,9 @@ export function createApp(options = {}) {
     terminals: new Map(),
     trash: new Map(),
     tickets: new Map(),
+    sshSessions: new Map(),
+    // 独立版自带 SSH 主机存储，不读系统 ~/.ssh/config
+    sshStore: options.sshStore ?? null,
   }
 
   const routes = new Map()
