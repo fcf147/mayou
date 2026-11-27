@@ -1,14 +1,14 @@
 {
-  "name": "codebuddy-ide",
-  "productName": "CodeBuddy IDE",
+  "name": "mayou-ide",
+  "productName": "Mayou IDE",
   "version": "0.1.0",
-  "description": "古法编程 IDE + opencode 后端",
+  "description": "码友 IDE + opencode 后端",
   "main": "main.cjs",
-  "author": "CodeBuddy",
+  "author": "Mayou",
   "license": "MIT",
   "build": {
-    "appId": "com.codebuddy.ide",
-    "productName": "CodeBuddy IDE",
+    "appId": "com.mayou.ide",
+    "productName": "Mayou IDE",
     "directories": {
       "output": "../dist-desktop"
     },
@@ -34,7 +34,7 @@
       ]
     },
     "portable": {
-      "artifactName": "CodeBuddy-IDE-${version}-portable.exe"
+      "artifactName": "Mayou-IDE-${version}-portable.exe"
     }
   }
 }

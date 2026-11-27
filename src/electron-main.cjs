@@ -44,7 +44,7 @@ async function boot() {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#1e1e1e',
-    title: '古法编程 · opencode',
+    title: '码友 · opencode',
     webPreferences: { nodeIntegration: false, contextIsolation: true },
   })
 

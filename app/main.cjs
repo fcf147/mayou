@@ -3,7 +3,7 @@
  *
  * 启动可靠性要点（都踩过坑）：
  *  - 虚拟显卡/远程桌面下 Electron 常静默闪退 → 必须在 ready 前 disableHardwareAcceleration
- *  - 双击运行是 GUI 子系统，没有控制台 → 一切错误写入 %LOCALAPPDATA%\CodeBuddy\boot.log
+ *  - 双击运行是 GUI 子系统，没有控制台 → 一切错误写入 %LOCALAPPDATA%\Mayou\boot.log
  *  - 前端放 resources/web（extraResources），不放 asar，避免 fs 路径探测歧义
  */
 const path = require('node:path')
@@ -15,7 +15,7 @@ function logLine(msg) {
   try {
     if (LOG_FILE === null) {
       const base = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '.', 'AppData', 'Local')
-      const dir = path.join(base, 'CodeBuddy')
+      const dir = path.join(base, 'Mayou')
       fs.mkdirSync(dir, { recursive: true })
       LOG_FILE = path.join(dir, 'boot.log')
       try { fs.writeFileSync(LOG_FILE, '') } catch { /* keep appending to old */ }
@@ -235,7 +235,7 @@ async function boot() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
     backgroundColor: '#16181d',
-    title: '古法编程',
+    title: '码友',
     // 无边框：界面里有自己的标题栏（.gufa-titlebar，带 app-region:drag），
     // 系统标题栏会和它重复成两条。窗口控制按钮由界面绘制，走 IPC 调到主进程。
     frame: false,
@@ -375,7 +375,7 @@ async function boot() {
   ipcMain.handle('codebuddy:notify', async (_event, payload) => {
     try {
       if (Notification === undefined || !Notification.isSupported()) return { ok: false, reason: 'unsupported' }
-      const title = typeof payload?.title === 'string' && payload.title !== '' ? payload.title : '古法编程'
+      const title = typeof payload?.title === 'string' && payload.title !== '' ? payload.title : '码友'
       const body = typeof payload?.body === 'string' ? payload.body : ''
       const n = new Notification({
         title,
@@ -440,7 +440,7 @@ app.whenReady().then(() => {
 }).catch((e) => {
   const detail = e && e.stack ? e.stack : String(e)
   logLine('BOOT FAILED: ' + detail)
-  try { dialog.showErrorBox('CodeBuddy 启动失败', detail + '\n\n日志：' + LOG_FILE) } catch { /* ignore */ }
+  try { dialog.showErrorBox('码友启动失败', detail + '\n\n日志：' + LOG_FILE) } catch { /* ignore */ }
   app.quit()
 })
 

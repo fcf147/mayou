@@ -46,7 +46,7 @@ const { port: actual } = await startServer({
   port,
 })
 
-console.log(`古法编程 · opencode`)
+console.log(`码友 · opencode`)
 console.log(`  工作区: ${state.root}`)
 console.log(`  地址:   http://127.0.0.1:${actual}/`)
 const found = bridge.findOpencodeBin()

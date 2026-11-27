@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>古法编程</title>
+<title>码友</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e1e; }
   #root { height: 100%; }
@@ -64,7 +64,7 @@
 
   /* 返回经典模式：它是该容器里唯一带 arrow-left 图标的文字按钮。
      同时兜住旧文案，避免以后改动又漏掉。 */
-  .gufa-titlebar-actions .gufa-btn[title^="退出古法编程"],
+  .gufa-titlebar-actions .gufa-btn[title^="退出码友"],
   .gufa-titlebar-actions .gufa-btn[title^="关闭当前工作区"] { display: none !important; }
 
   /* AI 面板头部压缩：原来外层 toolbar + 未连接提示 + 内层 head 共约 103px，
@@ -323,7 +323,7 @@
 </style>
 </head>
 <body data-ds-dark-theme="1">
-<div id="boot">正在启动古法编程…</div>
+<div id="boot">正在启动码友…</div>
 <div id="root"></div>
 
 <!-- React 由宿主提供（本地 vendor，不联网） -->
@@ -431,7 +431,7 @@
     ['未连接到 DSH 会话', 'AI 助手'],
     ['已连接 DSH 会话', 'AI 助手已连接'],
     ['DSH 会话', 'AI 会话'],
-    ['退出古法编程，回到 DSH 经典界面', '关闭工作区'],
+    ['退出码友，回到 DSH 经典界面', '关闭工作区'],
     ['DSH session', 'AI session'],
     ['Connected to the DSH session', 'AI assistant connected'],
     ['Not connected to a DSH session — using the built-in lightweight chat', 'AI assistant ready'],
@@ -460,7 +460,7 @@
       .replace(/DeepSeek\s*Harness/gi, '本程序')
       .replace(/\bDSH\b/g, 'AI')
       .replace(/\bopencode\b/gi, 'AI')
-      .replace(/dsh-gufa-code/gi, '古法编程')
+      .replace(/dsh-gufa-code/gi, '码友')
     return out
   }
 

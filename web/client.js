@@ -136,9 +136,9 @@ G.useBackend = function useBackend() {
 
 /* ── i18n：字典走 Client locale 服务；未注册时回落到内置中文 ─────────────── */
 const DICT_ZH = {
-  'panel.label': '古法编程',
-  'panel.enterHint': '一键进入古法编程 IDE',
-  'dock.title': '古法 AI',
+  'panel.label': '码友',
+  'panel.enterHint': '一键进入码友 IDE',
+  'dock.title': '码友 AI',
   'dock.sub': 'AI 会话',
   'dock.live': 'AI 助手已连接',
   'dock.newSession': '新建会话',
@@ -153,7 +153,7 @@ const DICT_ZH = {
   'session.status.compact.question': '待回答',
   'session.status.question': '等待回答',
   'dock.sessionsTitle': '切换会话',
-  'shortcuts.title': '古法编程快捷键',
+  'shortcuts.title': '码友快捷键',
   'shortcuts.save': '保存当前文件',
   'shortcuts.clearTerminal': '清除终端内容',
   'shortcuts.toggleTerminal': '显示 / 隐藏终端',
@@ -190,8 +190,8 @@ const DICT_ZH = {
   'dock.missingHint': '未找到官方会话面板（可能没有选中会话）。点击「新建会话」，或「打开完整对话」后重试。',
   'dock.missingNotice': 'AI 助手已就绪',
   'dock.retry': '重试连接',
-  'app.title': '古法编程',
-  'app.subtitle': 'GUFA CODE',
+  'app.title': '码友',
+  'app.subtitle': 'MAYOU CODE',
   'app.newProject': '新建工作区',
   'app.newWorkspace': '新建工作区',
   'app.switchWorkspace': '切换工作区',
@@ -208,7 +208,7 @@ const DICT_ZH = {
   'app.exitHint': '关闭当前工作区',
   'app.openFolder': '打开文件夹',
   'app.noProject': '尚未打开工作区',
-  'app.noProjectHint': '选择一个工作区，或新建一个工作区，开始古法编程。',
+  'app.noProjectHint': '选择一个工作区，或新建一个工作区，开始码友。',
   'app.noProjectHintTop': '从左上角「选择工作区」切换已有工作区，或点右上角「+ 新建工作区」。',
   'app.projectName': '工作区名',
   'app.parentFolder': '父目录',
@@ -232,7 +232,7 @@ const DICT_ZH = {
   'activity.git': '源代码管理',
   'activity.ssh': 'SSH 远程',
   'activity.terminal': '终端',
-  'activity.chat': '古法 AI 助手',
+  'activity.chat': '码友 AI 助手',
   'activity.collapseChat': '收起 AI 面板',
   'activity.expandChat': '展开 AI 面板',
   'search.placeholder': '搜索工作区中的文本，回车立即搜索',
@@ -365,7 +365,7 @@ const DICT_ZH = {
   'editor.loading': '加载编辑器…',
   'editor.save': '保存',
   'editor.close': '关闭',
-  'chat.title': '古法 AI',
+  'chat.title': '码友 AI',
   'chat.newChat': '新建对话',
   'chat.history': '历史对话',
   'chat.noHistory': '暂无历史对话',
@@ -374,9 +374,9 @@ const DICT_ZH = {
   'chat.send': '发送',
   'chat.stop': '停止',
   'chat.you': '你',
-  'chat.assistant': '古法 AI',
+  'chat.assistant': '码友 AI',
   'chat.thinking': '思考中…',
-  'chat.emptyTitle': '古法 AI 助手',
+  'chat.emptyTitle': '码友 AI 助手',
   'chat.emptyHint': '我在这里辅助你手写代码：解释、找错、补注释、给思路。',
   'chat.attachFile': '附带当前文件',
   'chat.insert': '插入到编辑器',
@@ -700,7 +700,7 @@ G.useT = function useT() {
   return G.translate
 }
 
-/* ── 古法编程模式开关（全局：覆盖层显示 / 隐藏） ───────────────────────── */
+/* ── 码友模式开关（全局：覆盖层显示 / 隐藏） ───────────────────────── */
 const MODE_KEY = 'gufa-code:mode:v1'
 function readModePreference() {
   try {
@@ -751,7 +751,7 @@ G.mode = {
   },
 }
 
-/** 进入古法编程：显示覆盖层，并确保主视图是 DSH 会话（这样官方对话已挂载，可停靠进右侧）。 */
+/** 进入码友：显示覆盖层，并确保主视图是 DSH 会话（这样官方对话已挂载，可停靠进右侧）。 */
 G.enterGufa = function enterGufa() {
   G.mode.set(true)
   const layout = G.ctx === null || G.ctx === undefined ? undefined : G.ctx.get('layout')
@@ -1058,7 +1058,7 @@ G.GufaErrorBoundary = class GufaErrorBoundary extends GUFA_COMPONENT_BASE {
     return React.createElement(
       'div',
       { className: 'gufa-error-fallback' },
-      React.createElement('div', { className: 'gufa-error-fallback-title' }, '古法编程渲染出错'),
+      React.createElement('div', { className: 'gufa-error-fallback-title' }, '码友渲染出错'),
       React.createElement('pre', { className: 'gufa-error-fallback-detail' }, String(error && error.message ? error.message : error).slice(0, 1200)),
       React.createElement('div', { className: 'gufa-error-fallback-actions' },
         React.createElement(G.Button, { onClick: () => { try { G.mode.set(false) } catch { /* ignore */ } } }, G.t('app.exit')),
@@ -1331,7 +1331,7 @@ html[data-gufa-float] [data-gufa-dock]{
   --dsw-alias-bg-layer-2:transparent!important;
   --dsw-alias-bg-overlay:transparent!important;
 }
-/* 终端面板：古法编程（带皮肤背景）时和编辑器区域一样透出背景；摸鱼时跟随滑块 */
+/* 终端面板：码友（带皮肤背景）时和编辑器区域一样透出背景；摸鱼时跟随滑块 */
 .gufa-termpane{background:var(--gufa-bg)}
 .gufa-termhead{background:var(--gufa-layer)}
 .gufa-termbody,
@@ -1341,11 +1341,11 @@ html[data-gufa-float] [data-gufa-dock]{
 html[data-gufa-float] .gufa-termpane{background:transparent!important}
 html[data-gufa-float] .gufa-termhead{background:transparent!important}
 /* xterm 自带的黑色底（xterm.css 默认 .xterm-viewport{background:#000}）必须清掉，
-   否则古法编程和摸鱼里的终端内容区永远是黑的（外层透明也没用） */
+   否则码友和摸鱼里的终端内容区永远是黑的（外层透明也没用） */
 .gufa-termview .xterm,
 .gufa-termview .xterm .xterm-viewport,
 .gufa-termview .xterm .xterm-screen{background-color:transparent!important;background-image:none!important}
-/* 摸鱼模式不显示皮肤（梁圣）背景：包括古法自己的复刻层和第三方皮肤插件在 body/html 上画的层 */
+/* 摸鱼模式不显示皮肤（梁圣）背景：包括码友自己的复刻层和第三方皮肤插件在 body/html 上画的层 */
 html[data-gufa-float],
 html[data-gufa-float] body,
 html[data-gufa-float] #root{background-image:none!important;background-color:transparent!important}
@@ -1377,14 +1377,14 @@ html[data-gufa-float] [data-gufa-dock] [data-conversation-content]{background:tr
 /* 悬浮层启动瞬间：先隐藏经典界面，避免闪一下「另一个 DSH」 */
 html[data-gufa-booting] body{background:transparent!important}
 html[data-gufa-booting] #root{visibility:hidden!important}
-/* 经典 DSH 界面在悬浮窗里整体隐藏（保留古法覆盖层与右侧停靠会话），否则半透明下会透出「另一个 DSH」 */
+/* 经典 DSH 界面在悬浮窗里整体隐藏（保留码友覆盖层与右侧停靠会话），否则半透明下会透出「另一个 DSH」 */
 html[data-gufa-float] #root{visibility:hidden!important}
 html[data-gufa-float] #root .gufa-overlay-root,
 html[data-gufa-float] #root [data-gufa-dock],
 html[data-gufa-float] #root .gufa-overlay-root *,
 html[data-gufa-float] #root [data-gufa-dock] *{visibility:visible!important}
 /* 桌宠提到覆盖层之上：同时兼容 @linxin666/dsh-pet（data-dsh-pet-root）与官方 dsh-pet（.dsh-pet-root） */
-/* 古法覆盖层打开时，DSH 右侧栏被覆盖却仍参与 layout/paint；
+/* 码友覆盖层打开时，DSH 右侧栏被覆盖却仍参与 layout/paint；
    myrta 这类会话会给右侧栏渲染 7000+ 节点，导致编辑器滚动每帧 style/layout 50ms。 */
 html[data-gufa-ide] [class*="rightbarCol"],
 html[data-gufa-float] [class*="rightbarCol"]{display:none!important}
@@ -1392,15 +1392,15 @@ html[data-gufa-float] [class*="rightbarCol"]{display:none!important}
 html[data-gufa-ide] .dsh-pet-root{z-index:2147483050!important}
 /* 聊天栏收起时，把覆盖层下面的官方会话（可能几千个 DOM 节点）真正隐藏，
    避免编辑器滚动时整页 layout/paint 把它一起算进去。 */
-/* 古法/摸鱼模式下皮肤自身的粒子 canvas 不参与绘制（防止 WebGL/rAF 在覆盖层下面持续跑） */
+/* 码友/摸鱼模式下皮肤自身的粒子 canvas 不参与绘制（防止 WebGL/rAF 在覆盖层下面持续跑） */
 html[data-gufa-ide] .liang-ambient,
 html[data-gufa-float] .liang-ambient{display:none!important}
-/* 外部弹窗（DSH 设置等）打开时：停靠会话、古法 portal、桌宠全部降到官方弹窗之下 */
+/* 外部弹窗（DSH 设置等）打开时：停靠会话、码友 portal、桌宠全部降到官方弹窗之下 */
 html[data-gufa-external-modal] [data-gufa-dock]{z-index:2!important}
 html[data-gufa-external-modal] #gufa-portal-root{z-index:1!important}
 html[data-gufa-external-modal] .dsh-pet-root{z-index:2!important}
 html[data-gufa-external-modal] div[data-dsh-pet-root]{z-index:2!important}
-/* 桌宠（@linxin666/dsh-pet）在 IDE 模式提到覆盖层之上，避免被古法编程面板遮住 */
+/* 桌宠（@linxin666/dsh-pet）在 IDE 模式提到覆盖层之上，避免被码友面板遮住 */
 html[data-gufa-ide] div[data-dsh-pet-root]{position:fixed;inset:0;z-index:2147483050;pointer-events:none}
 html[data-gufa-ide] div[data-dsh-pet-root] *{pointer-events:auto}
 .gufa-backdrop-page{position:absolute;inset:0;transition:background-color 200ms linear}
@@ -1464,8 +1464,8 @@ html[data-gufa-ide] [role="dialog"] {
 .gufa-session-group .gufa-session-row{margin-left:10px}
 /* 官方同款 body 级 portal 容器（弹窗渲染到这里，天然在停靠会话之上） */
 /* 层级契约（见 docs/KNOWN-PITFALLS.md）：
-   1 = 古法覆盖层；2147483040 = 右侧停靠会话；2147483060 = 官方 DSH 菜单/弹窗；
-   2147483100 = 古法 portal（所有弹窗/菜单）；2147483200 = toast。 */
+   1 = 码友覆盖层；2147483040 = 右侧停靠会话；2147483060 = 官方 DSH 菜单/弹窗；
+   2147483100 = 码友 portal（所有弹窗/菜单）；2147483200 = toast。 */
 #gufa-portal-root{position:fixed;inset:0;z-index:2147483100;pointer-events:none;
   /* portal 在 body 层，拿不到 .gufa-root 上的主题变量；这里补齐一套（固色变量由 60-dock 同步写入 inline） */
   --gufa-accent:#c0392b;--gufa-accent-soft:color-mix(in srgb, var(--gufa-accent) 16%, transparent);
@@ -2428,7 +2428,7 @@ G.Seal = function Seal(props) {
 
 /**
  * 侧边栏 panel 图标（ownerProps: size, active）。
- * 点击直接进入古法编程覆盖层，并 stopPropagation 阻止侧边栏把主面板切到 main key
+ * 点击直接进入码友覆盖层，并 stopPropagation 阻止侧边栏把主面板切到 main key
  * （否则官方会话会被卸载，无法停靠进 IDE 右侧）。
  */
 G.PanelIcon = function PanelIcon(props) {
@@ -2452,7 +2452,7 @@ G.PanelIcon = function PanelIcon(props) {
   )
 }
 
-/** 侧边栏底部动作：显示「古法编程」按钮（ownerProps: wide）。 */
+/** 侧边栏底部动作：显示「码友」按钮（ownerProps: wide）。 */
 G.FooterAction = function FooterAction(props) {
   const active = G.useMode()
   const click = () => {
@@ -2747,7 +2747,7 @@ G.registerTemplateLanguages = function registerTemplateLanguages(monaco) {
 
 /* ─────────────────────── 20-editor.js ─────────────────────── */
 /**
- * 20-editor：「古法编程」Monaco 多标签编辑器（Cursor / VS Code 风格）。
+ * 20-editor：「码友」Monaco 多标签编辑器（Cursor / VS Code 风格）。
  *
  * 设计要点：
  * - Monaco 走离线 AMD 资产：注入 /gufa-code/asset/monaco/loader.js →
@@ -6301,7 +6301,7 @@ G.TerminalPane = function TerminalPane(props) {
   const theme = props.theme === 'light' ? 'light' : 'dark'
   const visible = props.visible !== false
   const [assets, setAssets] = useState({ status: 'loading', Terminal: null, FitAddon: null, error: '' })
-  /* 未显式传 palette 时（例如古法编程主模式），从 IDE 主题 token 算一份实色调色板，
+  /* 未显式传 palette 时（例如码友主模式），从 IDE 主题 token 算一份实色调色板，
      让 xterm 的文字/选区颜色与周围面板一致，而不是永远用浅色主题 */
   const [computedPalette, setComputedPalette] = useState(null)
   const [sessions, setSessions] = useState([])
@@ -6693,7 +6693,7 @@ G.TerminalPane = function TerminalPane(props) {
 
 /* ─────────────────────── 40-chat.js ─────────────────────── */
 /**
- * 40-chat：右侧「古法 AI」聊天面板。
+ * 40-chat：右侧「码友 AI」聊天面板。
  *
  * 结构：
  *   1. 纯函数（可单测）：localStorage 会话存取、markdown-lite 解析、请求体上下文拼装；
@@ -8848,7 +8848,7 @@ G.Explorer = function Explorer(props) {
     for (const path of paths) void loadDir(path)
   }, [loadDir])
 
-  /* 从别的 App（Finder/终端）切回古法编程时，自动刷新已加载目录，不需要手动点刷新。 */
+  /* 从别的 App（Finder/终端）切回码友时，自动刷新已加载目录，不需要手动点刷新。 */
   useEffect(() => {
     if (!root) return undefined
     let timer = null
@@ -10825,18 +10825,18 @@ G.notify = async function notify(kind, title, body) {
 
     // 桌面壳：走主进程 Notification
     if (typeof window.__notify === 'function') {
-      return await window.__notify({ title: title ?? '古法编程', body: body ?? '', silent })
+      return await window.__notify({ title: title ?? '码友', body: body ?? '', silent })
     }
     // 浏览器：Notification API
     if (typeof Notification === 'function') {
       if (Notification.permission === 'granted') {
-        new Notification(title ?? '古法编程', { body: body ?? '', silent })
+        new Notification(title ?? '码友', { body: body ?? '', silent })
         return { ok: true }
       }
       if (Notification.permission !== 'denied') {
         const perm = await Notification.requestPermission()
         if (perm === 'granted') {
-          new Notification(title ?? '古法编程', { body: body ?? '', silent })
+          new Notification(title ?? '码友', { body: body ?? '', silent })
           return { ok: true }
         }
       }
@@ -11623,7 +11623,7 @@ G.SettingsDialog = function SettingsDialog(props) {
               ],
             })),
           h('div', { className: 'gufa-set-note', style: { marginTop: 14 } },
-            '日志文件：%LOCALAPPDATA%\\CodeBuddy\\boot.log'),
+            '日志文件：%LOCALAPPDATA%\\Mayou\\boot.log'),
         )
       }
     }
@@ -12097,7 +12097,7 @@ G.detectPlatform = detectPlatform
 /* ─────────────────────── 55-backdrop.js ─────────────────────── */
 /**
  * 55-backdrop：把「梁圣」皮肤（@leon___/dsh-client-liang-intensity-skin）的背景图渐变
- * 复刻到古法编程覆盖层里。
+ * 复刻到码友覆盖层里。
  *
  * 皮肤的做法（见其 client.js）：
  *   - 在中心列挂一个 `.liang-skin-backdrop`，背景 = `var(--liang-page)`；
@@ -12106,7 +12106,7 @@ G.detectPlatform = detectPlatform
  *     并用 `mask-image: linear-gradient(90deg, transparent → black)` 做「左透明→右实」的渐变；
  *   - 透明度由 `--liang-portrait-opacity` 控制，可选 `data-mask="on"` 时再叠一层渐变遮罩。
  *
- * 古法编程是 `shell.overlay` 覆盖层，会盖住皮肤背景。本模块读取皮肤当前的背景节点/人像/透明度/
+ * 码友是 `shell.overlay` 覆盖层，会盖住皮肤背景。本模块读取皮肤当前的背景节点/人像/透明度/
  * 遮罩状态，在覆盖层里用同样的渐变规则重建一份背景，让 IDE 也能看到同一张背景图与渐变，
  * 并通过标题栏的「背景」按钮随时开关（偏好持久化）。
  *
@@ -12601,7 +12601,7 @@ G.BackdropParticles = function BackdropParticles(props) {
   return h('canvas', { ref: canvasRef, className: 'gufa-backdrop-particles', 'aria-hidden': 'true', style: { mixBlendMode: 'screen' } })
 }
 
-/** 进入古法 IDE 时临时关掉皮肤自身的粒子/动效（它们会在覆盖层下面持续跑 WebGL/rAF）；
+/** 进入码友 IDE 时临时关掉皮肤自身的粒子/动效（它们会在覆盖层下面持续跑 WebGL/rAF）；
  *  退出时恢复用户原设置，不改变用户偏好。 */
 let gufaSkinEffectsSaved = null
 G.suspendSkinEffects = function suspendSkinEffects() {
@@ -12861,7 +12861,7 @@ G.installChatFilePaste = function installChatFilePaste(ctx) {
 /* ─────────────────────── 58b-drag-ref.js ─────────────────────── */
 /**
  * 58b-drag-ref：把 dsh-drag-ref 的「拖动文件到输入框 → @引用」「复制代码选区 →
- * 代码引用」「粘贴引用 chip」「点击 chip 跳回代码」整合进古法编程客户端。
+ * 代码引用」「粘贴引用 chip」「点击 chip 跳回代码」整合进码友客户端。
  */
 G.installGufaRefBridge = function installGufaRefBridge(ctx) {
 	if (typeof document === "undefined") return () => {}
@@ -13405,7 +13405,7 @@ const onPaste = (event) => {
 
 /* ─────────────────────── 59-dialog-layer.js ─────────────────────── */
 /**
- * 59-dialog-layer：外部门户弹窗（DSH 官方设置等）打开时，把古法编程的会话停靠层降到弹窗之下。
+ * 59-dialog-layer：外部门户弹窗（DSH 官方设置等）打开时，把码友的会话停靠层降到弹窗之下。
  *
  * 背景：官方 dialog 通过 createPortal 挂到 document.body（`role="dialog" aria-modal="true"`），
  * 而停靠的官方会话根节点被 inline 设了 z-index 2147483040，会盖住弹窗右侧、导致关闭按钮点不到。
@@ -13467,10 +13467,10 @@ G.installDialogLayerWatch = function installDialogLayerWatch(ctx) {
 
 /* ─────────────────────── 60-dock.js ─────────────────────── */
 /**
- * 60-dock：把官方 DSH 会话面板「停靠」进古法编程右侧的 AI 栏。
+ * 60-dock：把官方 DSH 会话面板「停靠」进码友右侧的 AI 栏。
  *
  * 背景：右侧 AI 必须是真正的 DSH 会话本体（带工具调用 / 自动改文件 / 审批 / 差异审查），
- * 而不是插件自造的轻量对话。官方会话渲染在 AppFrame 的 main 槽里，古法编程以
+ * 而不是插件自造的轻量对话。官方会话渲染在 AppFrame 的 main 槽里，码友以
  * `shell.overlay` 覆盖全屏后它仍挂载在页面中（只是被盖住）。本模块找到它的 DOM 根
  * （ConversationRoot，`[data-phase]` + 内部 `[data-conversation-scroll]`），用
  * `position:fixed` 把它浮到右侧停靠区，并随停靠区尺寸/会话切换持续校准；退出时还原。
@@ -13897,7 +13897,7 @@ G.__dock = {
   restore: gufaRestoreDockTarget,
 }
 
-/** 从 DSH 会话里的文件引用按钮提取路径/行号，然后在古法编辑器里打开。 */
+/** 从 DSH 会话里的文件引用按钮提取路径/行号，然后在码友编辑器里打开。 */
 function gufaParseMentionButton(button) {
   if (button === null || button === undefined || typeof button.closest !== 'function') return null
   const className = typeof button.className === 'string' ? button.className : ''
@@ -14253,7 +14253,7 @@ G.ChatDock = function ChatDock(props) {
 
 /**
  * 把 DSH 侧栏底部整块 footer（含「今日消费」卡片 + 账号行 + 设置按钮 + 版本行）
- * 停靠到古法编程左下角。
+ * 停靠到码友左下角。
  *
  * 做法与官方会话停靠一致：不搬 DOM、不改插件 React 树，只给
  * `[data-pane="sidebar"] / [class*="sidebarCol"]` 里的 `[class*="footArea"]`
@@ -14508,7 +14508,7 @@ G.MainRedirect = function MainRedirect() {
 
 /* ─────────────────────── 85-shortcuts.js ─────────────────────── */
 /* ══════════════════════════════════════════════════════════════════════════
- * 古法编程模式专属快捷键（参考 VS Code）。
+ * 码友模式专属快捷键（参考 VS Code）。
  *
  * 只在 IDE 覆盖层挂载期间生效（GufaApp 内部调用 `G.useIdeShortcuts`），
  * 经典模式完全不受影响；命中时在 window 捕获阶段 preventDefault + 停止传播，
@@ -15292,7 +15292,7 @@ G.useIdeShortcuts = function useIdeShortcuts(handlers) {
 
 /* ─────────────────────── 90-app.js ─────────────────────── */
 /**
- * 90-app：古法编程主界面 —— 标题栏 + 活动栏 + 左侧面板 + 编辑器区 + 终端 + 右侧 AI + 状态栏。
+ * 90-app：码友主界面 —— 标题栏 + 活动栏 + 左侧面板 + 编辑器区 + 终端 + 右侧 AI + 状态栏。
  * 这是 main slot（key = gufa-code）渲染的根组件。
  */
 
@@ -17183,7 +17183,7 @@ G.GufaApp = function GufaApp(props) {
   }, [project?.root, sessionCwd])
 
   /* ── 进入 IDE 时以「点进来的那个工作区」为准 ─────────────────────────
-   * 经典模式下从工作区节点/菜单点「古法编程」时，入口会把目标工作区写进
+   * 经典模式下从工作区节点/菜单点「码友」时，入口会把目标工作区写进
    * G.pendingEntryWorkspace。这里消费它：
    * - 经典模式当前会话就在这个工作区 → 直接打开该会话（不切换、不打断）；
    * - 否则切到该工作区最近的会话，再把 IDE 项目根切过去。 */
@@ -17881,7 +17881,7 @@ G.GufaApp = function GufaApp(props) {
       if (next !== undefined) setActivePath(next.path)
     },
     newWindow: () => {
-      /* Host 用古法编程原生 helper 开一个普通窗口，加载同一个 Web GUI，
+      /* Host 用码友原生 helper 开一个普通窗口，加载同一个 Web GUI，
          并把当前项目/标签页状态与全屏状态带过去；失败才回退浏览器窗口。 */
       let fullscreen = false
       try {
@@ -18172,7 +18172,7 @@ G.GufaApp = function GufaApp(props) {
         h(G.Seal, { size: 24, className: 'gufa-brand-logo' }),
         h('span', { className: 'gufa-brand-name' }, t('app.title')),
         h('span', { className: 'gufa-brand-sub' }, t('app.subtitle')),
-        h('span', { className: 'gufa-build-tag', title: '古法编程客户端版本（排查缓存用）' }, G.BUILD !== undefined ? G.BUILD : ''),
+        h('span', { className: 'gufa-build-tag', title: '码友客户端版本（排查缓存用）' }, G.BUILD !== undefined ? G.BUILD : ''),
       ),
       h(
         'button',
@@ -19201,11 +19201,11 @@ G.GufaApp = function GufaApp(props) {
 
 /* ─────────────────────── 99-main.js ─────────────────────── */
 /**
- * 99-main：client 模块装配 —— 注册「古法编程」侧边栏按钮与 main 面板。
+ * 99-main：client 模块装配 —— 注册「码友」侧边栏按钮与 main 面板。
  * 这是 build-client.mjs 拼接的最后一个文件，factory 必须在这里返回插件对象。
  */
 /**
- * 把「古法编程」作为一行注入到工作区行的「...」菜单里（第二个位置）。
+ * 把「码友」作为一行注入到工作区行的「...」菜单里（第二个位置）。
  * DSH 的 workspace 菜单没有可用的 slot，只能在菜单弹出后克隆原生菜单项注入。
  * 菜单是复用的 portal 容器，打开时不产生 childList 变化，因此用点击/指针事件 + 轮询兜底触发扫描。
  */
@@ -19233,7 +19233,7 @@ G.installWorkspaceMenuEntry = function installWorkspaceMenuEntry(ctx) {
     try {
       return G.t('panel.label')
     } catch {
-      return '古法编程'
+      return '码友'
     }
   }
 
@@ -19393,7 +19393,7 @@ G.installWorkspaceMenuEntry = function installWorkspaceMenuEntry(ctx) {
   }
 }
 
-/** 「更多」菜单里的入口行：点击进入古法编程（从当前工作区进入）。 */
+/** 「更多」菜单里的入口行：点击进入码友（从当前工作区进入）。 */
 G.MoreMenuEntry = function MoreMenuEntry(props) {
   return h(
     'button',
@@ -19632,7 +19632,7 @@ const GUFA_PLUGIN = {
       console.error('[gufa-code] 悬浮模式初始化失败', error)
     }
 
-    /* ── 实例窗口（⌘⇧N 打开的 helper full 窗口）：直接进入古法编程 ──
+    /* ── 实例窗口（⌘⇧N 打开的 helper full 窗口）：直接进入码友 ──
        helper 已注入项目和编辑器状态；这里在客户端 boot 后反复调 G.enterGufa，
        直到 IDE 覆盖层真正挂载，避免和 slots 注册时序赛跑。 */
     try {
@@ -19784,7 +19784,7 @@ const GUFA_PLUGIN = {
           } catch {
             modalInfo = 'err'
           }
-          // 找树行实际坐标（摸鱼窗半透明，肉眼看不清哪些行是古法的）
+          // 找树行实际坐标（摸鱼窗半透明，肉眼看不清哪些行是码友的）
           const rows = []
           for (let y = 80; y < 1000; y += 22) {
             try {
@@ -19983,7 +19983,7 @@ const GUFA_PLUGIN = {
       }
     }, 2500)
 
-    // 入口：工作区行的「...」菜单里注入「古法编程」一行。
+    // 入口：工作区行的「...」菜单里注入「码友」一行。
     try {
       const disposeMenuEntry = G.installWorkspaceMenuEntry(ctx)
       if (typeof disposeMenuEntry === 'function') ctx.effect(() => disposeMenuEntry, 'gufa-code: workspace menu entry')

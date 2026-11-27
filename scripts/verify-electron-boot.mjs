@@ -31,7 +31,7 @@ async function check(name, cond, detail) {
 
 const idx = await fetch(base + '/')
 const idxText = await idx.text()
-check('首页可访问', idx.status === 200 && idxText.includes('古法编程'), `HTTP ${idx.status}`)
+check('首页可访问', idx.status === 200 && idxText.includes('码友'), `HTTP ${idx.status}`)
 check('含 ModuleLoader 定义', idxText.includes('__ModuleLoader__'))
 check('引用 client.js', idxText.includes('./client.js'))
 check('引用 react-bundle', idxText.includes('react-bundle.js'))
