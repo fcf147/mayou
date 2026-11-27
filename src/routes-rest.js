@@ -57,22 +57,44 @@ function listModels(state) {
   }
 }
 
-/** 把用户选中的模型写进配置文本，供后端启动时使用。 */
-function withSelectedModel(state) {
-  const raw = state.embeddedConfig
-  const selected = state.currentModel
-  if (typeof selected !== 'string' || selected === '') return raw
-  if (typeof raw !== 'string' || raw === '') return raw
-  try {
-    const cfg = JSON.parse(raw)
-    if (cfg.model === selected) return raw
-    cfg.model = selected
-    // 小模型跟随主模型，避免用的是另一套未配置的
-    if (typeof cfg.small_model === 'string') cfg.small_model = selected
-    return JSON.stringify(cfg, null, 2)
-  } catch {
-    return raw
+/**
+ * 根据「当前选中的服务商」生成一份 opencode 配置文本。
+ *
+ * 与原来写死 kilo 的区别：服务商、baseURL、apiKey、模型都由用户配置驱动。
+ * 未配置任何服务商时回落到内置的 opencode 免费通道。
+ */
+function buildConfigFromProvider(state) {
+  const store = state.providerStore
+  if (store === null || store === undefined) return state.embeddedConfig
+
+  const providerId = store.currentProvider()
+  const cfg = store.resolve(providerId)
+  if (cfg === null || cfg.baseURL === '') return state.embeddedConfig
+
+  const modelId = store.currentModel() ?? (cfg.models[0] ?? '')
+  // opencode 官方通道的 model 名不带 provider 前缀，其它服务商需要 provider/model
+  const fullModel = providerId === 'opencode' ? modelId : `${providerId}/${modelId}`
+
+  const config = {
+    $schema: 'https://opencode.ai/config.json',
+    model: fullModel,
+    small_model: fullModel,
+    providers: {
+      [providerId]: {
+        name: cfg.name,
+        package: cfg.package,
+        settings: {
+          baseURL: cfg.baseURL,
+          ...(cfg.apiKey !== '' ? { apiKey: cfg.apiKey } : {}),
+        },
+        models: cfg.models.reduce((acc, m) => {
+          acc[m] = { name: m }
+          return acc
+        }, {}),
+      },
+    },
   }
+  return JSON.stringify(config, null, 2)
 }
 
 /* ── chat：把 G.stream('chat.stream') 接到 opencode 后端 ────────────────── */
@@ -115,31 +137,32 @@ export function registerChatRoutes(api, state, bridge) {
   /** G.api('chat.info') → { provider, model, ready } */
   method('chat.info', async () => {
     const found = bridge.findOpencodeBin()
-    const info = listModels(state)
+    const store = state.providerStore
+    if (store === null || store === undefined) {
+      return { provider: '', model: 'default', modelId: '', models: [], ready: found !== null }
+    }
+    const providerId = store.currentProvider()
+    const cfg = store.resolve(providerId)
+    const models = (cfg?.models ?? []).map((m) => ({ id: m, name: m, provider: providerId }))
+    const currentModel = store.currentModel() ?? (cfg?.models[0] ?? '')
     return {
-      // provider 留空：界面上不显示后端品牌名
-      provider: '',
-      model: info.currentName,
-      modelId: info.current,
-      models: info.models,
+      provider: cfg?.name ?? '',
+      providerId,
+      model: currentModel,
+      modelId: currentModel,
+      models,
       ready: found !== null,
     }
   })
 
-  /**
-   * 切换模型：只改运行时内存（不写盘，避免污染安装目录）。
-   * body: { modelId }  → 影响后续 chat.stream 的 model 选择
-   */
+  /** 切换模型（当前服务商内）。 */
   method('chat.setModel', async (body) => {
+    const store = state.providerStore
+    if (store === null || store === undefined) throw httpError(500, '服务商存储未初始化', 'NO_STORE')
     const modelId = typeof body?.modelId === 'string' ? body.modelId : ''
     if (modelId === '') throw httpError(400, '缺少 modelId', 'BAD_INPUT')
-    const info = listModels(state)
-    const found = info.models.find((m) => m.id === modelId)
-    if (found === undefined) {
-      throw httpError(404, '配置里没有这个模型：' + modelId, 'NO_MODEL')
-    }
-    state.currentModel = modelId
-    return { current: found.id, name: found.name }
+    store.setCurrent(store.currentProvider(), modelId)
+    return { current: modelId, name: modelId }
   })
 
   /**
@@ -177,7 +200,7 @@ export function registerChatRoutes(api, state, bridge) {
         cwd: state.root,
         prompt: prefix + prompt,
         // 若用户切换过模型，把 model 字段改写后再交给后端
-        embeddedConfig: withSelectedModel(state),
+        embeddedConfig: buildConfigFromProvider(state),
         onFrame: (frame) => {
           if (frame.type === 'thinking') send({ type: 'thinking' })
           else if (frame.type === 'delta') send({ type: 'delta', text: frame.text })

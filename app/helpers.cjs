@@ -18851,6 +18851,7 @@ var require_lib2 = __commonJS(function(exports2, module2) {
 // src/helpers-entry.js
 var exports_helpers_entry = {};
 __export(exports_helpers_entry, {
+  ProviderStore: () => ProviderStore,
   SshStore: () => SshStore,
   bridge: () => exports_opencode_bridge,
   server: () => exports_server
@@ -19682,6 +19683,130 @@ function globToRegex(glob) {
   return out;
 }
 
+// src/routes-providers.js
+function httpError2(status, message, code) {
+  const e = new Error(message);
+  e.status = status;
+  e.code = code ?? "ERROR";
+  return e;
+}
+function registerProviderRoutes(api, state) {
+  const { method } = api;
+  const store = () => state.providerStore;
+  method("providers.list", async () => {
+    const s = store();
+    if (s === null)
+      return { providers: [], current: null, currentModel: null };
+    return {
+      providers: s.list(),
+      current: s.currentProvider(),
+      currentModel: s.currentModel()
+    };
+  });
+  method("providers.save", async (body) => {
+    const s = store();
+    if (s === null)
+      throw httpError2(500, "服务商存储未初始化", "NO_STORE");
+    const id = typeof body?.id === "string" ? body.id : "";
+    if (id === "")
+      throw httpError2(400, "缺少 id", "BAD_INPUT");
+    const patch = {};
+    for (const f of ["name", "baseURL", "apiKey", "package"]) {
+      if (typeof body?.[f] === "string")
+        patch[f] = body[f];
+    }
+    if (Array.isArray(body?.models))
+      patch.models = body.models;
+    if (typeof body?.enabled === "boolean")
+      patch.enabled = body.enabled;
+    if (body?.custom === true)
+      patch.custom = true;
+    return s.upsert(id, patch);
+  });
+  method("providers.remove", async (body) => {
+    const s = store();
+    if (s === null)
+      throw httpError2(500, "服务商存储未初始化", "NO_STORE");
+    const id = typeof body?.id === "string" ? body.id : "";
+    if (id === "")
+      throw httpError2(400, "缺少 id", "BAD_INPUT");
+    return s.remove(id);
+  });
+  method("providers.refresh", async (body) => {
+    const s = store();
+    if (s === null)
+      throw httpError2(500, "服务商存储未初始化", "NO_STORE");
+    const id = typeof body?.id === "string" ? body.id : "";
+    const cfg = s.resolve(id);
+    if (cfg === null)
+      throw httpError2(404, "没有这个服务商：" + id, "NO_PROVIDER");
+    if (cfg.baseURL === "")
+      throw httpError2(400, "该服务商还没填 baseURL", "NO_BASEURL");
+    if (cfg.apiKey === "" && id !== "ollama")
+      throw httpError2(400, "请先填写 API Key", "NO_KEY");
+    const base = cfg.baseURL.replace(/\/+$/, "");
+    const isAnthropic = String(cfg.package).includes("anthropic");
+    const url = base + "/models";
+    const headers = { accept: "application/json" };
+    if (isAnthropic) {
+      headers["x-api-key"] = cfg.apiKey;
+      headers["anthropic-version"] = "2023-06-01";
+    } else if (cfg.apiKey !== "") {
+      headers.authorization = `Bearer ${cfg.apiKey}`;
+    }
+    let res;
+    try {
+      const ctrl = new AbortController;
+      const timer = setTimeout(() => ctrl.abort(), 20000);
+      res = await fetch(url, { method: "GET", headers, signal: ctrl.signal });
+      clearTimeout(timer);
+    } catch (error) {
+      throw httpError2(502, `请求 ${url} 失败：${String(error?.message ?? error)}`, "REFRESH_FAIL");
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      throw httpError2(502, `服务商返回 ${res.status}：${text.slice(0, 200)}`, "REFRESH_HTTP");
+    }
+    let ids = [];
+    try {
+      const json = JSON.parse(text);
+      const arr = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      ids = arr.map((m) => typeof m === "string" ? m : m?.id).filter((x) => typeof x === "string" && x !== "");
+    } catch {
+      throw httpError2(502, "模型列表不是合法 JSON", "REFRESH_PARSE");
+    }
+    if (ids.length === 0)
+      throw httpError2(502, "服务商没有返回任何模型", "EMPTY_MODELS");
+    ids.sort();
+    s.upsert(id, { models: ids });
+    return { id, count: ids.length, models: ids };
+  });
+  method("providers.setCurrent", async (body) => {
+    const s = store();
+    if (s === null)
+      throw httpError2(500, "服务商存储未初始化", "NO_STORE");
+    const providerId = typeof body?.providerId === "string" ? body.providerId : "";
+    const modelId = typeof body?.modelId === "string" ? body.modelId : "";
+    if (providerId === "")
+      throw httpError2(400, "缺少 providerId", "BAD_INPUT");
+    const cfg = s.resolve(providerId);
+    if (cfg === null)
+      throw httpError2(404, "没有这个服务商：" + providerId, "NO_PROVIDER");
+    if (cfg.apiKey === "" && providerId !== "ollama" && providerId !== "opencode") {
+      throw httpError2(400, "该服务商还没配置 API Key", "NO_KEY");
+    }
+    return s.setCurrent(providerId, modelId !== "" ? modelId : cfg.models[0] ?? null);
+  });
+  method("providers.models", async (body) => {
+    const s = store();
+    if (s === null)
+      return { providerId: null, models: [] };
+    const id = typeof body?.providerId === "string" && body.providerId !== "" ? body.providerId : s.currentProvider();
+    const cfg = s.resolve(id);
+    return { providerId: id, models: cfg?.models ?? [] };
+  });
+}
+
 // src/routes-rest.js
 var import_promises2 = require("node:fs/promises");
 var import_node_fs4 = require("node:fs");
@@ -19878,85 +20003,67 @@ class SshSession {
 }
 
 // src/routes-rest.js
-function listModels(state) {
-  const raw = state.embeddedConfig;
-  if (typeof raw !== "string" || raw.trim() === "") {
-    return { current: "default", models: [] };
-  }
-  try {
-    const cfg = JSON.parse(raw);
-    const modelId = typeof cfg.model === "string" ? cfg.model : "";
-    const models = [];
-    const providers = cfg.providers !== null && typeof cfg.providers === "object" ? cfg.providers : {};
-    for (const [providerKey, entry] of Object.entries(providers)) {
-      const entries = entry?.models;
-      if (entries === null || typeof entries !== "object")
-        continue;
-      for (const [key, info] of Object.entries(entries)) {
-        models.push({
-          id: `${providerKey}/${key}`,
-          name: typeof info?.name === "string" && info.name !== "" ? info.name : key,
-          provider: providerKey
-        });
+function buildConfigFromProvider(state) {
+  const store = state.providerStore;
+  if (store === null || store === undefined)
+    return state.embeddedConfig;
+  const providerId = store.currentProvider();
+  const cfg = store.resolve(providerId);
+  if (cfg === null || cfg.baseURL === "")
+    return state.embeddedConfig;
+  const modelId = store.currentModel() ?? (cfg.models[0] ?? "");
+  const fullModel = providerId === "opencode" ? modelId : `${providerId}/${modelId}`;
+  const config = {
+    $schema: "https://opencode.ai/config.json",
+    model: fullModel,
+    small_model: fullModel,
+    providers: {
+      [providerId]: {
+        name: cfg.name,
+        package: cfg.package,
+        settings: {
+          baseURL: cfg.baseURL,
+          ...cfg.apiKey !== "" ? { apiKey: cfg.apiKey } : {}
+        },
+        models: cfg.models.reduce((acc, m) => {
+          acc[m] = { name: m };
+          return acc;
+        }, {})
       }
     }
-    if (models.length === 0 && modelId !== "") {
-      models.push({ id: modelId, name: modelId, provider: "" });
-    }
-    const current = typeof state.currentModel === "string" && state.currentModel !== "" ? state.currentModel : modelId;
-    const matched = models.find((m) => m.id === current);
-    return {
-      current,
-      currentName: matched?.name ?? (models[0]?.name ?? "default"),
-      models
-    };
-  } catch {
-    return { current: "default", models: [] };
-  }
-}
-function withSelectedModel(state) {
-  const raw = state.embeddedConfig;
-  const selected = state.currentModel;
-  if (typeof selected !== "string" || selected === "")
-    return raw;
-  if (typeof raw !== "string" || raw === "")
-    return raw;
-  try {
-    const cfg = JSON.parse(raw);
-    if (cfg.model === selected)
-      return raw;
-    cfg.model = selected;
-    if (typeof cfg.small_model === "string")
-      cfg.small_model = selected;
-    return JSON.stringify(cfg, null, 2);
-  } catch {
-    return raw;
-  }
+  };
+  return JSON.stringify(config, null, 2);
 }
 function registerChatRoutes(api, state, bridge) {
   const { method, stream } = api;
   method("chat.info", async () => {
     const found = bridge.findOpencodeBin();
-    const info = listModels(state);
+    const store = state.providerStore;
+    if (store === null || store === undefined) {
+      return { provider: "", model: "default", modelId: "", models: [], ready: found !== null };
+    }
+    const providerId = store.currentProvider();
+    const cfg = store.resolve(providerId);
+    const models = (cfg?.models ?? []).map((m) => ({ id: m, name: m, provider: providerId }));
+    const currentModel = store.currentModel() ?? (cfg?.models[0] ?? "");
     return {
-      provider: "",
-      model: info.currentName,
-      modelId: info.current,
-      models: info.models,
+      provider: cfg?.name ?? "",
+      providerId,
+      model: currentModel,
+      modelId: currentModel,
+      models,
       ready: found !== null
     };
   });
   method("chat.setModel", async (body) => {
+    const store = state.providerStore;
+    if (store === null || store === undefined)
+      throw httpError3(500, "服务商存储未初始化", "NO_STORE");
     const modelId = typeof body?.modelId === "string" ? body.modelId : "";
     if (modelId === "")
-      throw httpError2(400, "缺少 modelId", "BAD_INPUT");
-    const info = listModels(state);
-    const found = info.models.find((m) => m.id === modelId);
-    if (found === undefined) {
-      throw httpError2(404, "配置里没有这个模型：" + modelId, "NO_MODEL");
-    }
-    state.currentModel = modelId;
-    return { current: found.id, name: found.name };
+      throw httpError3(400, "缺少 modelId", "BAD_INPUT");
+    store.setCurrent(store.currentProvider(), modelId);
+    return { current: modelId, name: modelId };
   });
   stream("chat.stream", async (body, { send, close }) => {
     const found = bridge.findOpencodeBin();
@@ -19987,7 +20094,7 @@ ${ctxSel.content}
         prefixArgs: found.prefixArgs ?? [],
         cwd: state.root,
         prompt: prefix + prompt,
-        embeddedConfig: withSelectedModel(state),
+        embeddedConfig: buildConfigFromProvider(state),
         onFrame: (frame) => {
           if (frame.type === "thinking")
             send({ type: "thinking" });
@@ -20005,7 +20112,7 @@ ${ctxSel.content}
     close();
   });
 }
-function httpError2(status, message, code) {
+function httpError3(status, message, code) {
   const e = new Error(message);
   e.status = status;
   e.code = code ?? "ERROR";
@@ -20037,13 +20144,13 @@ function registerProjectRoutes({ method }, state) {
   method("project.open", async (body) => {
     const p = typeof body?.path === "string" ? body.path : "";
     if (p === "")
-      throw httpError2(400, "缺少 path", "BAD_INPUT");
+      throw httpError3(400, "缺少 path", "BAD_INPUT");
     const abs = import_node_path4.resolve(toNativePath2(p));
     if (!import_node_fs4.existsSync(abs))
-      throw httpError2(404, "目录不存在：" + p, "ENOENT");
+      throw httpError3(404, "目录不存在：" + p, "ENOENT");
     const st = await import_promises2.stat(abs);
     if (!st.isDirectory())
-      throw httpError2(400, "不是目录：" + p, "ENOTDIR");
+      throw httpError3(400, "不是目录：" + p, "ENOTDIR");
     state.root = abs;
     const recents = (state.recentRoots ?? []).filter((x) => import_node_path4.resolve(x) !== abs);
     recents.unshift(abs);
@@ -20056,12 +20163,12 @@ function registerProjectRoutes({ method }, state) {
     const parent = typeof body?.parent === "string" ? body.parent : "";
     const name = typeof body?.name === "string" ? body.name : "";
     if (parent === "" || name === "")
-      throw httpError2(400, "缺少 parent 或 name", "BAD_INPUT");
+      throw httpError3(400, "缺少 parent 或 name", "BAD_INPUT");
     if (/[\\/:*?"<>|]/.test(name))
-      throw httpError2(400, '名称不能包含 \\ / : * ? " < > |', "BAD_NAME");
+      throw httpError3(400, '名称不能包含 \\ / : * ? " < > |', "BAD_NAME");
     const abs = import_node_path4.resolve(parent, name);
     if (import_node_fs4.existsSync(abs))
-      throw httpError2(409, "已存在：" + abs, "EEXIST");
+      throw httpError3(409, "已存在：" + abs, "EEXIST");
     await import_promises2.mkdir(abs, { recursive: true });
     state.root = abs;
     const probe = await runCmd2("git", ["rev-parse", "--is-inside-work-tree"], abs);
@@ -20196,7 +20303,7 @@ function registerGitRoutes2({ method }, state) {
       return { ok: true, staged: [] };
     const r = await git(["add", "--", ...paths]);
     if (r.code !== 0)
-      throw httpError2(500, r.err || "git add 失败", "GIT_FAIL");
+      throw httpError3(500, r.err || "git add 失败", "GIT_FAIL");
     return { ok: true, staged: paths };
   });
   method("git.unstage", async (body) => {
@@ -20207,32 +20314,32 @@ function registerGitRoutes2({ method }, state) {
     if (r.code !== 0) {
       const r2 = await git(["rm", "--cached", "-r", "--", ...paths]);
       if (r2.code !== 0)
-        throw httpError2(500, r2.err || "git unstage 失败", "GIT_FAIL");
+        throw httpError3(500, r2.err || "git unstage 失败", "GIT_FAIL");
     }
     return { ok: true, unstaged: paths };
   });
   method("git.commit", async (body) => {
     const message = typeof body?.message === "string" ? body.message : "";
     if (message.trim() === "")
-      throw httpError2(400, "提交信息不能为空", "EMPTY_MESSAGE");
+      throw httpError3(400, "提交信息不能为空", "EMPTY_MESSAGE");
     const r = await git(["commit", "-m", message]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
     return { ok: true, output: r.out.trim() };
   });
   method("git.commitFiles", async (body) => {
     const message = typeof body?.message === "string" ? body.message : "";
     const paths = Array.isArray(body?.paths) ? body.paths : [];
     if (message.trim() === "")
-      throw httpError2(400, "提交信息不能为空", "EMPTY_MESSAGE");
+      throw httpError3(400, "提交信息不能为空", "EMPTY_MESSAGE");
     if (paths.length > 0) {
       const add = await git(["add", "--", ...paths]);
       if (add.code !== 0)
-        throw httpError2(500, add.err || "git add 失败", "GIT_FAIL");
+        throw httpError3(500, add.err || "git add 失败", "GIT_FAIL");
     }
     const r = await git(["commit", "-m", message, "--", ...paths]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out || "git commit 失败").trim(), "GIT_FAIL");
     return { ok: true, output: r.out.trim() };
   });
   method("git.discard", async (body) => {
@@ -20247,7 +20354,7 @@ function registerGitRoutes2({ method }, state) {
     if (tk.length > 0) {
       const r = await git(["checkout", "HEAD", "--", ...tk]);
       if (r.code !== 0)
-        throw httpError2(500, r.err || "git checkout 失败", "GIT_FAIL");
+        throw httpError3(500, r.err || "git checkout 失败", "GIT_FAIL");
     }
     for (const p of un) {
       try {
@@ -20260,7 +20367,7 @@ function registerGitRoutes2({ method }, state) {
     await git(["checkout", "--", "."]);
     const r = await git(["clean", "-fd"]);
     if (r.code !== 0)
-      throw httpError2(500, r.err || "git clean 失败", "GIT_FAIL");
+      throw httpError3(500, r.err || "git clean 失败", "GIT_FAIL");
     return { ok: true };
   });
   method("git.branches", async () => {
@@ -20277,35 +20384,35 @@ function registerGitRoutes2({ method }, state) {
   method("git.checkout", async (body) => {
     const name = typeof body?.branch === "string" ? body.branch : "";
     if (name === "")
-      throw httpError2(400, "缺少 branch", "BAD_INPUT");
+      throw httpError3(400, "缺少 branch", "BAD_INPUT");
     const r = await git(["checkout", name]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true };
   });
   method("git.createBranch", async (body) => {
     const name = typeof body?.name === "string" ? body.name : "";
     if (name === "")
-      throw httpError2(400, "缺少 name", "BAD_INPUT");
+      throw httpError3(400, "缺少 name", "BAD_INPUT");
     const r = await git(["checkout", "-b", name]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true };
   });
   method("git.show", async (body) => {
     const p = typeof body?.path === "string" ? body.path : "";
     const ref = typeof body?.ref === "string" && body.ref !== "" ? body.ref : "HEAD";
     if (p === "")
-      throw httpError2(400, "缺少 path", "BAD_INPUT");
+      throw httpError3(400, "缺少 path", "BAD_INPUT");
     const r = await git(["show", `${ref}:${p}`]);
     if (r.code !== 0)
-      throw httpError2(404, (r.err || "取不到该版本").trim(), "GIT_SHOW_FAIL");
+      throw httpError3(404, (r.err || "取不到该版本").trim(), "GIT_SHOW_FAIL");
     return { content: r.out };
   });
   method("git.fileVersion", async (body) => {
     const p = typeof body?.path === "string" ? body.path : "";
     if (p === "")
-      throw httpError2(400, "缺少 path", "BAD_INPUT");
+      throw httpError3(400, "缺少 path", "BAD_INPUT");
     const r = await git(["log", "--format=%H%x09%at%x09%s", "-n", "30", "--", p]);
     if (r.code !== 0)
       return { versions: [] };
@@ -20338,25 +20445,25 @@ function registerGitRoutes2({ method }, state) {
   method("git.fetch", async () => {
     const r = await git(["fetch", "--all", "--prune"]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true, output: (r.out + r.err).trim() };
   });
   method("git.pull", async () => {
     const r = await git(["pull", "--ff-only"]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true, output: (r.out + r.err).trim() };
   });
   method("git.push", async () => {
     const r = await git(["push"]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true, output: (r.out + r.err).trim() };
   });
   method("git.undoLastCommit", async () => {
     const r = await git(["reset", "--soft", "HEAD~1"]);
     if (r.code !== 0)
-      throw httpError2(500, (r.err || r.out).trim(), "GIT_FAIL");
+      throw httpError3(500, (r.err || r.out).trim(), "GIT_FAIL");
     return { ok: true };
   });
 }
@@ -20423,11 +20530,11 @@ function registerTerminalRoutes({ method }, state) {
     const data = typeof body?.data === "string" ? body.data : "";
     const t = sessions.get(id);
     if (t === undefined)
-      throw httpError2(404, "终端不存在", "ENOENT");
+      throw httpError3(404, "终端不存在", "ENOENT");
     if (t.ssh !== undefined && t.ssh !== null) {
       const ok = t.ssh.write(data);
       if (!ok)
-        throw httpError2(409, "SSH 会话尚未就绪", "SSH_NOT_READY");
+        throw httpError3(409, "SSH 会话尚未就绪", "SSH_NOT_READY");
       return { ok: true, kind: "ssh" };
     }
     t.proc.stdin?.write(data);
@@ -20485,7 +20592,7 @@ function registerMiscRoutes({ method }, state) {
   method("dev.log", async () => ({ ok: true }));
   method("dev.version", async () => ({ version: "0.1.0", standalone: true }));
   const floatUnsupported = async () => {
-    throw httpError2(501, "独立版不支持摸鱼模式", "UNSUPPORTED");
+    throw httpError3(501, "独立版不支持摸鱼模式", "UNSUPPORTED");
   };
   method("float.status", async () => ({ active: false, supported: false }));
   method("float.getPrefs", async () => ({ alpha: 1, supported: false }));
@@ -20500,26 +20607,26 @@ function registerMiscRoutes({ method }, state) {
   method("float.saveExitState", async () => ({ ok: true }));
   method("float.consumeExitState", async () => ({ state: null }));
   method("app.newWindow", async () => {
-    throw httpError2(501, "独立版只支持单窗口", "UNSUPPORTED");
+    throw httpError3(501, "独立版只支持单窗口", "UNSUPPORTED");
   });
   method("ssh.hosts", async () => {
     try {
       return { hosts: state.sshStore.list() };
     } catch (error) {
-      throw httpError2(500, "读取 SSH 主机失败：" + String(error?.message ?? error), "SSH_STORE");
+      throw httpError3(500, "读取 SSH 主机失败：" + String(error?.message ?? error), "SSH_STORE");
     }
   });
   method("ssh.save", async (body) => {
     try {
       return state.sshStore.upsert(body ?? {});
     } catch (error) {
-      throw httpError2(400, String(error?.message ?? error), "SSH_SAVE");
+      throw httpError3(400, String(error?.message ?? error), "SSH_SAVE");
     }
   });
   method("ssh.remove", async (body) => {
     const alias = typeof body?.alias === "string" ? body.alias : "";
     if (alias === "")
-      throw httpError2(400, "缺少 alias", "BAD_INPUT");
+      throw httpError3(400, "缺少 alias", "BAD_INPUT");
     return state.sshStore.remove(alias);
   });
   method("ssh.connect", async (body) => {
@@ -20527,7 +20634,7 @@ function registerMiscRoutes({ method }, state) {
     const saved = alias !== "" ? state.sshStore.credentials(alias) : null;
     const host = saved?.host ?? (typeof body?.host === "string" ? body.host : "");
     if (host === "")
-      throw httpError2(400, "缺少主机：请提供 alias 或 host", "BAD_INPUT");
+      throw httpError3(400, "缺少主机：请提供 alias 或 host", "BAD_INPUT");
     const session = new SshSession({ alias: alias !== "" ? alias : host, host });
     state.sshSessions.set(session.id, session);
     state.terminals.set(session.id, session.term);
@@ -20546,7 +20653,7 @@ function registerMiscRoutes({ method }, state) {
     } catch (error) {
       state.sshSessions.delete(session.id);
       state.terminals.delete(session.id);
-      throw httpError2(502, `连接 ${host} 失败：${String(error?.message ?? error)}`, "SSH_CONNECT");
+      throw httpError3(502, `连接 ${host} 失败：${String(error?.message ?? error)}`, "SSH_CONNECT");
     }
     return { id: session.id, host, alias: session.info.alias };
   });
@@ -20611,7 +20718,8 @@ function createApp(options = {}) {
     trash: new Map,
     tickets: new Map,
     sshSessions: new Map,
-    sshStore: options.sshStore ?? null
+    sshStore: options.sshStore ?? null,
+    providerStore: options.providerStore ?? null
   };
   const routes = new Map;
   const streams = new Map;
@@ -20641,28 +20749,10 @@ function registerCoreRoutes(api, state) {
   registerFsRoutes(api, state);
   registerMiscRoutes(api, state);
   registerTerminalRoutes(api, state);
+  registerProviderRoutes(api, state);
 }
 function registerGitRoutes(api, state) {
   registerGitRoutes2(api, state);
-}
-function applySelectedModel(state) {
-  const raw = state?.embeddedConfig;
-  const selected = state?.currentModel;
-  if (typeof selected !== "string" || selected === "")
-    return raw;
-  if (typeof raw !== "string" || raw === "")
-    return raw;
-  try {
-    const cfg = JSON.parse(raw);
-    if (cfg.model === selected)
-      return raw;
-    cfg.model = selected;
-    if (typeof cfg.small_model === "string")
-      cfg.small_model = selected;
-    return JSON.stringify(cfg, null, 2);
-  } catch {
-    return raw;
-  }
 }
 function describeModels(state) {
   const raw = state?.embeddedConfig;
@@ -20766,7 +20856,7 @@ ${ctxSel.content}
         cwd: typeof ctxSel.root === "string" && ctxSel.root !== "" ? ctxSel.root : state.root,
         prompt: `${prefix}${prompt}`,
         signal,
-        embeddedConfig: applySelectedModel(state),
+        embeddedConfig: state.embeddedConfig,
         onFrame: (frame) => send(frame),
         onPermission: (req) => new Promise((resolveDecision) => {
           const requestId = req.id;
@@ -21221,4 +21311,305 @@ class SshStore {
       password: this.decrypt(rec.password ?? "")
     };
   }
+}
+// src/providers.js
+var import_node_fs7 = require("node:fs");
+var import_node_path7 = require("node:path");
+var PRESET_PROVIDERS = [
+  {
+    id: "opencode",
+    name: "OpenCode 免费通道",
+    hint: "无需注册，免费模型有频率限制",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://opencode.ai/inference/openai/v1",
+    apiKey: "public",
+    builtin: true,
+    requiresKey: false
+  },
+  {
+    id: "openai",
+    name: "OpenAI",
+    hint: "platform.openai.com/api-keys",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://api.openai.com/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic (Claude)",
+    hint: "console.anthropic.com",
+    package: "@opencode/ai/providers/anthropic",
+    baseURL: "https://api.anthropic.com",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    hint: "platform.deepseek.com/api_keys",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://api.deepseek.com/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "google",
+    name: "Google Gemini",
+    hint: "aistudio.google.com/apikey",
+    package: "@opencode/ai/providers/google",
+    baseURL: "https://generativelanguage.googleapis.com/v1beta",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "moonshot",
+    name: "Moonshot (Kimi)",
+    hint: "platform.moonshot.cn/console/api-keys",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://api.moonshot.cn/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "zhipu",
+    name: "智谱 GLM",
+    hint: "open.bigmodel.cn/usercenter/apikeys",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://open.bigmodel.cn/api/paas/v4",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "dashscope",
+    name: "阿里通义千问",
+    hint: "bailian.console.aliyun.com",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "volcengine",
+    name: "火山引擎（豆包）",
+    hint: "console.volcengine.com/ark",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://ark.cn-beijing.volces.com/api/v3",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "siliconflow",
+    name: "硅基流动",
+    hint: "cloud.siliconflow.cn/account/ak",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://api.siliconflow.cn/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "groq",
+    name: "Groq",
+    hint: "console.groq.com/keys",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://api.groq.com/openai/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    hint: "openrouter.ai/keys",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://openrouter.ai/api/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "mistral",
+    name: "Mistral",
+    hint: "console.mistral.ai/api-keys",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://api.mistral.ai/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "xai",
+    name: "xAI (Grok)",
+    hint: "console.x.ai",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "https://api.x.ai/v1",
+    apiKey: "",
+    requiresKey: true
+  },
+  {
+    id: "ollama",
+    name: "Ollama（本地）",
+    hint: "本机 11434 端口的本地模型",
+    package: "@opencode/ai/providers/openai-compatible",
+    baseURL: "http://127.0.0.1:11434/v1",
+    apiKey: "ollama",
+    requiresKey: false
+  }
+];
+var OPENCODE_FREE_MODELS = [
+  "big-pickle",
+  "deepseek-v4.1-flash-free",
+  "mimo-v2.6-flash-free",
+  "glm-5.3-flash",
+  "qwen3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gpt-5-nano",
+  "kimi-k2.7-code",
+  "minimax-m2.5",
+  "iceman-free",
+  "beam-free",
+  "flint-40b-free",
+  "nemotron-3.5-lightning-free",
+  "seaglass-alpha-free",
+  "hy4-flash-free"
+];
+
+class ProviderStore {
+  constructor(dataDir) {
+    this.dir = dataDir;
+    this.file = import_node_path7.join(dataDir, "providers.json");
+    this.user = { providers: {}, current: null };
+    this.load();
+  }
+  load() {
+    try {
+      if (!import_node_fs7.existsSync(this.dir))
+        import_node_fs7.mkdirSync(this.dir, { recursive: true });
+      if (import_node_fs7.existsSync(this.file)) {
+        const raw = JSON.parse(import_node_fs7.readFileSync(this.file, "utf-8"));
+        this.user = {
+          providers: raw?.providers !== null && typeof raw?.providers === "object" ? raw.providers : {},
+          current: typeof raw?.current === "string" ? raw.current : null
+        };
+      }
+    } catch {
+      this.user = { providers: {}, current: null };
+    }
+  }
+  save() {
+    try {
+      if (!import_node_fs7.existsSync(this.dir))
+        import_node_fs7.mkdirSync(this.dir, { recursive: true });
+      import_node_fs7.writeFileSync(this.file, JSON.stringify(this.user, null, 2), "utf-8");
+    } catch {}
+  }
+  list() {
+    const out = [];
+    for (const preset of PRESET_PROVIDERS) {
+      const u = this.user.providers[preset.id] ?? {};
+      const apiKey = typeof u.apiKey === "string" ? u.apiKey : preset.apiKey;
+      const baseURL = typeof u.baseURL === "string" && u.baseURL !== "" ? u.baseURL : preset.baseURL;
+      out.push({
+        id: preset.id,
+        name: preset.name,
+        hint: preset.hint ?? "",
+        baseURL,
+        builtin: preset.builtin === true,
+        requiresKey: preset.requiresKey === true,
+        hasKey: typeof apiKey === "string" && apiKey !== "",
+        keyMasked: maskKey(apiKey),
+        models: Array.isArray(u.models) ? u.models : preset.id === "opencode" ? OPENCODE_FREE_MODELS : [],
+        enabled: u.enabled !== false
+      });
+    }
+    for (const [id, u] of Object.entries(this.user.providers)) {
+      if (PRESET_PROVIDERS.some((p) => p.id === id))
+        continue;
+      if (u === null || typeof u !== "object" || u.custom !== true)
+        continue;
+      out.push({
+        id,
+        name: typeof u.name === "string" ? u.name : id,
+        hint: "自定义",
+        baseURL: typeof u.baseURL === "string" ? u.baseURL : "",
+        builtin: false,
+        requiresKey: true,
+        hasKey: typeof u.apiKey === "string" && u.apiKey !== "",
+        keyMasked: maskKey(u.apiKey),
+        models: Array.isArray(u.models) ? u.models : [],
+        enabled: u.enabled !== false,
+        custom: true,
+        package: typeof u.package === "string" ? u.package : "@opencode/ai/providers/openai-compatible"
+      });
+    }
+    return out;
+  }
+  resolve(id) {
+    const preset = PRESET_PROVIDERS.find((p) => p.id === id);
+    const u = this.user.providers[id] ?? {};
+    if (preset === undefined && u.custom !== true)
+      return null;
+    return {
+      id,
+      name: typeof u.name === "string" && u.name !== "" ? u.name : preset?.name ?? id,
+      baseURL: typeof u.baseURL === "string" && u.baseURL !== "" ? u.baseURL : preset?.baseURL ?? "",
+      apiKey: typeof u.apiKey === "string" ? u.apiKey : preset?.apiKey ?? "",
+      package: typeof u.package === "string" && u.package !== "" ? u.package : preset?.package ?? "@opencode/ai/providers/openai-compatible",
+      models: Array.isArray(u.models) ? u.models : id === "opencode" ? OPENCODE_FREE_MODELS : [],
+      enabled: u.enabled !== false
+    };
+  }
+  upsert(id, patch) {
+    const key = String(id ?? "").trim();
+    if (key === "")
+      throw new Error("缺少服务商 id");
+    const existing = this.user.providers[key] ?? (PRESET_PROVIDERS.find((p) => p.id === key) !== undefined ? {} : { custom: true });
+    const next = { ...existing };
+    if (patch === null || typeof patch !== "object")
+      throw new Error("参数无效");
+    for (const field of ["name", "baseURL", "apiKey", "package"]) {
+      if (typeof patch[field] === "string")
+        next[field] = patch[field];
+    }
+    if (Array.isArray(patch.models))
+      next.models = patch.models.filter((m) => typeof m === "string" && m !== "");
+    if (typeof patch.enabled === "boolean")
+      next.enabled = patch.enabled;
+    if (patch.custom === true)
+      next.custom = true;
+    this.user.providers[key] = next;
+    this.save();
+    return { id: key };
+  }
+  remove(id) {
+    const key = String(id ?? "");
+    if (PRESET_PROVIDERS.some((p) => p.id === key)) {
+      const next = { ...this.user.providers[key] ?? {} };
+      next.apiKey = "";
+      this.user.providers[key] = next;
+      this.save();
+      return { cleared: true };
+    }
+    delete this.user.providers[key];
+    this.save();
+    return { removed: true };
+  }
+  currentProvider() {
+    return this.user.current ?? "opencode";
+  }
+  currentModel() {
+    return this.user.currentModel ?? null;
+  }
+  setCurrent(providerId, modelId) {
+    if (typeof providerId === "string" && providerId !== "")
+      this.user.current = providerId;
+    if (typeof modelId === "string" && modelId !== "")
+      this.user.currentModel = modelId;
+    this.save();
+    return { provider: this.user.current, model: this.user.currentModel ?? null };
+  }
+}
+function maskKey(key) {
+  if (typeof key !== "string" || key === "")
+    return "";
+  if (key.length <= 8)
+    return "••••";
+  return `${key.slice(0, 4)}${"•".repeat(Math.min(12, key.length - 8))}${key.slice(-4)}`;
 }

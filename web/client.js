@@ -7213,11 +7213,43 @@ G.ChatPanel = function ChatPanel(props) {
   const [streaming, setStreaming] = useState(false)
   const [thinking, setThinking] = useState(false)
   const [notice, setNotice] = useState('')
-  const [info, setInfo] = useState({ provider: '', model: '', ready: false })
+  const [info, setInfo] = useState({ provider: '', providerId: '', model: '', modelId: '', models: [], ready: false })
   const [infoError, setInfoError] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
-  // 模型切换菜单（点击模型名展开）
+  // 模型 / 服务商选择菜单
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [providerList, setProviderList] = useState([])
+  const [providerPanelOpen, setProviderPanelOpen] = useState(false)
+
+  /** 重新拉取当前服务商/模型信息（切换后调用）。 */
+  const reloadInfo = useCallback(async () => {
+    try {
+      const value = await G.api(G.infoMethod())
+      const model = value !== null && typeof value === 'object' && typeof value.model === 'string' ? value.model : ''
+      const provider = value !== null && typeof value === 'object' && typeof value.provider === 'string' ? value.provider : ''
+      const providerId = value !== null && typeof value === 'object' && typeof value.providerId === 'string' ? value.providerId : ''
+      const modelId = value !== null && typeof value === 'object' && typeof value.modelId === 'string' ? value.modelId : ''
+      const models = value !== null && typeof value === 'object' && Array.isArray(value.models) ? value.models : []
+      setInfo({ provider, providerId, model, modelId, models, ready: value?.ready === true })
+    } catch (error) {
+      setInfoError(G.errorText(error))
+    }
+    try {
+      const list = await G.api('providers.list')
+      setProviderList(Array.isArray(list?.providers) ? list.providers : [])
+    } catch { /* 忽略 */ }
+  }, [])
+
+  /* 打开模型菜单时刷新服务商列表 */
+  useEffect(() => {
+    if (modelMenuOpen !== true) return
+    void (async () => {
+      try {
+        const list = await G.api('providers.list')
+        setProviderList(Array.isArray(list?.providers) ? list.providers : [])
+      } catch { /* 忽略 */ }
+    })()
+  }, [modelMenuOpen])
 
   /* 点击别处 / 按 Esc 关闭模型菜单 */
   useEffect(() => {
@@ -7732,6 +7764,13 @@ G.ChatPanel = function ChatPanel(props) {
   return h(
     'div',
     { className: 'gufa-chat-wrap' },
+    providerPanelOpen === true
+      ? h(G.ProviderDialog, {
+          currentId: info.providerId,
+          onClose: () => setProviderPanelOpen(false),
+          onChanged: () => void reloadInfo(),
+        })
+      : null,
     h(
       'div',
       { className: 'gufa-chat-headwrap', ref: headRef },
@@ -7745,12 +7784,11 @@ G.ChatPanel = function ChatPanel(props) {
           {
             type: 'button',
             className: 'gufa-chat-model',
-            title: `${t('chat.model')}：${modelText}（点击切换）`,
+            title: `${info.provider || '服务商'} / ${modelText}（点击切换）`,
             'data-warn': info.ready ? undefined : '',
-            disabled: !Array.isArray(info.models) || info.models.length === 0,
             onClick: () => setModelMenuOpen((v) => !v),
           },
-          modelText,
+          info.provider ? `${info.provider}` : modelText,
         ),
         modelMenuOpen === true
           ? h(
@@ -7758,21 +7796,59 @@ G.ChatPanel = function ChatPanel(props) {
               {
                 className: 'gufa-branch-menu gufa-model-menu',
                 onMouseDown: (event) => event.stopPropagation(),
-                style: { position: 'absolute', top: 32, right: 8, zIndex: 60, minWidth: 210, maxHeight: 300, overflowY: 'auto' },
+                style: { position: 'absolute', top: 32, right: 8, zIndex: 60, width: 300, maxHeight: 380, overflowY: 'auto' },
               },
+              // 顶部：当前服务商 + 打开管理
+              h(
+                'div',
+                { style: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px 6px', borderBottom: '1px solid var(--gufa-border)' } },
+                h('span', { style: { flex: '1 1 auto', fontSize: 11, color: 'var(--gufa-text-dim)' } }, '服务商'),
+                h(G.Button, { onClick: () => { setModelMenuOpen(false); setProviderPanelOpen(true) } }, '管理'),
+              ),
+              // 服务商列表
+              ...(Array.isArray(providerList) ? providerList : []).map((p) =>
+                h(
+                  'div',
+                  { key: p.id, style: { padding: '2px 0' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'gufa-menu-row',
+                      'data-current': p.id === info.providerId ? '' : undefined,
+                      style: { display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 8px', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' },
+                      onClick: () => {
+                        void (async () => {
+                          try {
+                            await G.api('providers.setCurrent', { providerId: p.id })
+                            await reloadInfo()
+                          } catch (error) {
+                            G.refToast?.('切换失败：' + G.errorText(error), 'err')
+                          }
+                        })()
+                      },
+                    },
+                    h(G.Icon, { name: p.hasKey ? 'check' : 'server', size: 12 }),
+                    h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
+                    h('span', { style: { fontSize: 10, opacity: .55 } }, p.models?.length ? `${p.models.length}` : '未配置'),
+                  ),
+                ),
+              ),
+              // 当前服务商下的模型
+              h('div', { style: { marginTop: 4, paddingTop: 4, borderTop: '1px solid var(--gufa-border)', fontSize: 11, color: 'var(--gufa-text-dim)', padding: '6px 8px 2px' } }, '模型'),
               ...(Array.isArray(info.models) ? info.models : []).map((m) =>
                 h(
                   G.MenuItem,
                   {
                     key: m.id,
-                    icon: m.name === info.model ? 'check' : 'sparkles',
+                    icon: m.id === info.modelId ? 'check' : 'sparkles',
                     label: m.name,
                     onClick: () => {
                       setModelMenuOpen(false)
                       void (async () => {
                         try {
                           await G.api('chat.setModel', { modelId: m.id })
-                          setInfo((cur) => ({ ...cur, model: m.name }))
+                          await reloadInfo()
                         } catch (error) {
                           G.refToast?.('切换模型失败：' + G.errorText(error), 'err')
                         }
@@ -10170,6 +10246,190 @@ G.SshPanel = function SshPanel(props) {
     ),
   )
 }
+
+/* ─────────────────────── 57-provider-dialog.js ─────────────────────── */
+/**
+ * 服务商管理面板：填 API Key、刷新模型、添加自定义服务商。
+ *
+ * 通过 G.portal 渲染在 body 层，独立于聊天区，避免挤压布局。
+ */
+
+const PROV_CSS = `
+.gufa-prov-backdrop{position:fixed;inset:0;z-index:2147483200;display:flex;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.55);padding:24px;box-sizing:border-box}
+.gufa-prov-dialog{width:min(760px,94vw);max-height:min(720px,88vh);display:flex;flex-direction:column;
+  background:var(--gufa-layer);border:1px solid var(--gufa-border-strong);border-radius:12px;overflow:hidden;
+  box-shadow:0 24px 60px rgba(0,0,0,.5);color:var(--gufa-text)}
+.gufa-prov-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--gufa-border);
+  font-size:13px;font-weight:600}
+.gufa-prov-body{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.gufa-prov-row{border:1px solid var(--gufa-border);border-radius:9px;padding:9px 10px;display:flex;flex-direction:column;gap:7px}
+.gufa-prov-row[data-current]{border-color:var(--gufa-accent);background:color-mix(in srgb, var(--gufa-accent) 8%, transparent)}
+.gufa-prov-title{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600}
+.gufa-prov-hint{font-size:10.5px;color:var(--gufa-text-dim);font-weight:400}
+.gufa-prov-fields{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.gufa-prov-input{flex:1 1 200px;min-width:0;height:27px;padding:0 8px;border-radius:6px;
+  border:1px solid var(--gufa-border-strong);background:var(--gufa-bg);color:var(--gufa-text);font:inherit;font-size:12px}
+.gufa-prov-meta{font-size:10.5px;color:var(--gufa-text-dim)}
+`
+
+function ProviderDialog(props) {
+  const h = G.h
+  const [list, setList] = useState([])
+  const [draft, setDraft] = useState({})   // id -> { apiKey, baseURL }
+  const [busy, setBusy] = useState('')     // 正在刷新的 id
+  const [msg, setMsg] = useState('')
+  const [adding, setAdding] = useState(null) // 自定义服务商表单
+
+  const reload = () => {
+    void (async () => {
+      try {
+        const v = await G.api('providers.list')
+        setList(Array.isArray(v?.providers) ? v.providers : [])
+      } catch (e) { setMsg('读取失败：' + G.errorText(e)) }
+    })()
+  }
+
+  useEffect(() => { reload() }, [])
+
+  const saveKey = async (p) => {
+    const d = draft[p.id] ?? {}
+    if (typeof d.apiKey !== 'string' || d.apiKey === '') { setMsg('请先填写 API Key'); return }
+    try {
+      await G.api('providers.save', { id: p.id, apiKey: d.apiKey })
+      setDraft((c) => ({ ...c, [p.id]: { ...(c[p.id] ?? {}), apiKey: '' } }))
+      setMsg(`已保存 ${p.name} 的 Key`)
+      reload()
+    } catch (e) { setMsg('保存失败：' + G.errorText(e)) }
+  }
+
+  const refreshModels = async (p) => {
+    setBusy(p.id)
+    setMsg('')
+    try {
+      const v = await G.api('providers.refresh', { id: p.id })
+      setMsg(`${p.name}：拉到 ${v.count} 个模型`)
+      reload()
+    } catch (e) {
+      setMsg(`${p.name} 刷新失败：${G.errorText(e)}`)
+    } finally { setBusy('') }
+  }
+
+  const useProvider = async (p) => {
+    try {
+      await G.api('providers.setCurrent', { providerId: p.id })
+      setMsg(`已切换到 ${p.name}`)
+      reload()
+      props.onChanged?.()
+    } catch (e) { setMsg('切换失败：' + G.errorText(e)) }
+  }
+
+  const addCustom = async () => {
+    const f = adding
+    if (f === null) return
+    if (f.id.trim() === '' || f.baseURL.trim() === '') { setMsg('请填写 id 与 baseURL'); return }
+    try {
+      await G.api('providers.save', {
+        id: f.id.trim(),
+        name: f.name.trim() || f.id.trim(),
+        baseURL: f.baseURL.trim(),
+        apiKey: f.apiKey,
+        custom: true,
+      })
+      setAdding(null)
+      setMsg('自定义服务商已添加')
+      reload()
+    } catch (e) { setMsg('添加失败：' + G.errorText(e)) }
+  }
+
+  const input = (value, onChange, extra = {}) =>
+    h('input', { className: 'gufa-prov-input', value, onChange: (e) => onChange(e.target.value), ...extra })
+
+  return h(
+    'div',
+    { className: 'gufa-prov-backdrop', onMouseDown: (e) => { if (e.target === e.currentTarget) props.onClose?.() } },
+    h(
+      'div',
+      { className: 'gufa-prov-dialog', onMouseDown: (e) => e.stopPropagation() },
+      h(
+        'div',
+        { className: 'gufa-prov-head' },
+        h(G.Icon, { name: 'server', size: 14 }),
+        h('span', { style: { flex: '1 1 auto' } }, '服务商与模型'),
+        h(G.Button, { onClick: () => setAdding(adding === null ? { id: '', name: '', baseURL: '', apiKey: '' } : null) }, '+ 自定义'),
+        h(G.IconButton, { title: '关闭', onClick: () => props.onClose?.() }, h(G.Icon, { name: 'close', size: 12 })),
+      ),
+      h('style', null, PROV_CSS),
+      h(
+        'div',
+        { className: 'gufa-prov-body' },
+        msg !== '' ? h('div', { className: 'gufa-prov-meta', style: { color: 'var(--gufa-accent)' } }, msg) : null,
+
+        /* 自定义服务商表单 */
+        adding !== null
+          ? h(
+              'div',
+              { className: 'gufa-prov-row' },
+              h('div', { className: 'gufa-prov-title' }, '添加自定义服务商'),
+              input(adding.id, (v) => setAdding({ ...adding, id: v }), { placeholder: 'ID（英文，如 my-gateway）' }),
+              input(adding.name, (v) => setAdding({ ...adding, name: v }), { placeholder: '显示名称（可留空）' }),
+              input(adding.baseURL, (v) => setAdding({ ...adding, baseURL: v }), { placeholder: 'Base URL，如 https://api.example.com/v1' }),
+              input(adding.apiKey, (v) => setAdding({ ...adding, apiKey: v }), { placeholder: 'API Key', type: 'password' }),
+              h('div', { className: 'gufa-prov-fields' },
+                h(G.Button, { onClick: () => setAdding(null) }, '取消'),
+                h(G.Button, { primary: true, onClick: () => void addCustom() }, '保存'),
+              ),
+            )
+          : null,
+
+        /* 服务商列表 */
+        ...list.map((p) => {
+          const d = draft[p.id] ?? {}
+          const isCurrent = p.id === props.currentId
+          return h(
+            'div',
+            { key: p.id, className: 'gufa-prov-row', 'data-current': isCurrent ? '' : undefined },
+            h(
+              'div',
+              { className: 'gufa-prov-title' },
+              h(G.Icon, { name: p.builtin ? 'sparkles' : 'server', size: 12 }),
+              h('span', null, p.name),
+              p.builtin ? h('span', { className: 'gufa-prov-hint' }, '内置') : null,
+              h('span', { style: { flex: '1 1 auto' } }),
+              p.hasKey
+                ? h('span', { className: 'gufa-prov-meta' }, p.keyMasked)
+                : h('span', { className: 'gufa-prov-meta', style: { opacity: .7 } }, '未配置'),
+              h('span', { className: 'gufa-prov-meta' }, `${p.models?.length ?? 0} 模型`),
+            ),
+            h('div', { className: 'gufa-prov-meta' }, p.hint || p.baseURL),
+            h(
+              'div',
+              { className: 'gufa-prov-fields' },
+              input(d.apiKey ?? '', (v) => setDraft((c) => ({ ...c, [p.id]: { ...(c[p.id] ?? {}), apiKey: v } })), {
+                placeholder: p.requiresKey ? 'API Key' : 'API Key（该服务商无需）',
+                type: 'password',
+              }),
+              h(G.Button, { onClick: () => void saveKey(p) }, '保存 Key'),
+              h(G.Button, { onClick: () => void refreshModels(p), disabled: busy === p.id }, busy === p.id ? '刷新中…' : '刷新模型'),
+              h(G.Button, { primary: isCurrent, onClick: () => void useProvider(p) }, isCurrent ? '当前' : '使用'),
+              p.custom === true
+                ? h(G.IconButton, {
+                    title: '删除该服务商',
+                    onClick: () => void (async () => {
+                      try { await G.api('providers.remove', { id: p.id }); reload() } catch (e) { setMsg('删除失败：' + G.errorText(e)) }
+                    })(),
+                  }, h(G.Icon, { name: 'trash', size: 12 }))
+                : null,
+            ),
+          )
+        }),
+      ),
+    ),
+  )
+}
+
+G.ProviderDialog = ProviderDialog
+
 
 /* ─────────────────────── 56-update-screen.js ─────────────────────── */
 /**

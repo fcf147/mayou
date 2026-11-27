@@ -17,6 +17,7 @@ import { dirname, join, resolve, relative, sep } from 'node:path'
 import { spawn } from 'node:child_process'
 
 import { registerFsRoutes } from './routes-fs.js'
+import { registerProviderRoutes } from './routes-providers.js'
 import {
   registerProjectRoutes,
   registerGitRoutes2,
@@ -38,6 +39,7 @@ export function createApp(options = {}) {
     sshSessions: new Map(),
     // 独立版自带 SSH 主机存储，不读系统 ~/.ssh/config
     sshStore: options.sshStore ?? null,
+    providerStore: options.providerStore ?? null,
   }
 
   const routes = new Map()
@@ -89,6 +91,7 @@ export function registerCoreRoutes(api, state) {
   registerFsRoutes(api, state)
   registerMiscRoutes(api, state)
   registerTerminalRoutes(api, state)
+  registerProviderRoutes(api, state)
 }
 
 /* ── git ───────────────────────────────────────────────────────────────── */
@@ -248,7 +251,7 @@ export function registerOpencodeRoutes(api, state, bridge) {
         cwd: typeof ctxSel.root === 'string' && ctxSel.root !== '' ? ctxSel.root : state.root,
         prompt: `${prefix}${prompt}`,
         signal,
-        embeddedConfig: applySelectedModel(state),
+        embeddedConfig: state.embeddedConfig,
         onFrame: (frame) => send(frame),
         onPermission: (req) => new Promise((resolveDecision) => {
           const requestId = req.id

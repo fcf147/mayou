@@ -1,50 +1,24 @@
 {
-  "model": "kilo/kilo-auto/free",
-  "small_model": "kilo/kilo-auto/free",
+  "model": "big-pickle",
+  "small_model": "deepseek-v4.1-flash-free",
   "providers": {
-    "kilo": {
-      "name": "Kilo AI (free pool)",
+    "opencode": {
+      "name": "OpenCode 免费通道",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
-        "baseURL": "https://api.kilo.ai/api/gateway"
+        "apiKey": "public",
+        "baseURL": "https://opencode.ai/inference/openai/v1"
       },
       "models": {
-        "kilo-auto/free": {
-          "name": "Auto Free（自动选最划算）"
-        },
-        "inclusionai/ling-3.2-flash:free": {
-          "name": "Ling 3.2 Flash"
-        },
-        "baidu/ernie-5.5-flash-preview:free": {
-          "name": "ERNIE 5.5 Flash Preview"
-        },
-        "nvidia/nemotron-3.5-super-vl:free": {
-          "name": "Nemotron 3.5 Super VL"
-        },
-        "nvidia/nemotron-3.5-lightning:free": {
-          "name": "Nemotron 3.5 Lightning"
-        },
-        "nvidia/nemotron-3-ultra-550b-a55b:free": {
-          "name": "Nemotron 3 Ultra 550B"
-        },
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
-          "name": "Nemotron 3 Nano Omni（推理）"
-        },
-        "recursive/flint-v1.0:free": {
-          "name": "Flint v1.0"
-        },
-        "reflection/beam-free": {
-          "name": "Beam 1.0"
-        },
-        "particle-ai/particle-1:free": {
-          "name": "Particle-1"
-        },
-        "liquid/lfm-3-1.7b:free": {
-          "name": "LFM3 1.7B（轻量）"
-        },
-        "openrouter/free": {
-          "name": "OpenRouter Free Router"
-        }
+        "big-pickle": { "name": "Big Pickle" },
+        "deepseek-v4.1-flash-free": { "name": "DeepSeek V4.1 Flash Free" },
+        "mimo-v2.6-flash-free": { "name": "MiMo V2.6 Flash Free" },
+        "glm-5.3-flash": { "name": "GLM 5.3 Flash" },
+        "qwen3.8-flash": { "name": "Qwen3.8 Flash" },
+        "gemini-3.5-flash-lite": { "name": "Gemini 3.5 Flash Lite" },
+        "gpt-5-nano": { "name": "GPT-5 Nano" },
+        "kimi-k2.7-code": { "name": "Kimi K2.7 Code" },
+        "minimax-m2.5": { "name": "MiniMax M2.5" }
       }
     }
   }

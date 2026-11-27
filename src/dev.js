@@ -30,8 +30,9 @@ const root = resolve(/^\/[a-zA-Z](\/|$)/.test(rawRoot)
 // 独立版自带 SSH 主机存储（开发时放项目内的 .codebuddy-home）
 const { SshStore } = await import('./ssh-store.js')
 const sshStore = new SshStore(resolve(root, '.codebuddy-home'))
+const providerStore = new ProviderStore(resolve(root, '.codebuddy-home'))
 
-const { api, state } = createApp({ root, sshStore })
+const { api, state } = createApp({ root, sshStore, providerStore })
 registerCoreRoutes(api, state)
 registerGitRoutes(api, state)
 registerOpencodeRoutes(api, state, bridge)
