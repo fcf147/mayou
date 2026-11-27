@@ -204,6 +204,7 @@ export function registerChatRoutes(api, state, bridge) {
         onFrame: (frame) => {
           if (frame.type === 'thinking') send({ type: 'thinking' })
           else if (frame.type === 'delta') send({ type: 'delta', text: frame.text })
+          else if (frame.type === 'usage') send({ type: 'usage', usage: frame.usage })
           else if (frame.type === 'error') send({ type: 'error', message: frame.message })
         },
         onPermission: () => 'reject',

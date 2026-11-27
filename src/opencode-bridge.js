@@ -218,8 +218,19 @@ export function runOpencodePrompt(options) {
         prompt: [{ type: 'text', text: prompt }],
       })
       const stopReason = result !== null && typeof result === 'object' ? result.stopReason : 'end_turn'
+
+      // ACP 的 PromptResponse 带精确 token 用量（见 opencode translate.ts）：
+      //   { inputTokens, outputTokens, totalTokens, thoughtTokens?,
+      //     cachedReadTokens?, cachedWriteTokens? }
+      // 这是真实统计，不是估算，直接透传给前端做用量环。
+      const usage = result !== null && typeof result === 'object' && result.usage !== null
+        && typeof result.usage === 'object' ? result.usage : null
+      if (usage !== null) {
+        send({ type: 'usage', usage })
+      }
+
       send(stopReasonToFrame(stopReason))
-      return { stopReason }
+      return { stopReason, usage }
     } catch (error) {
       const message = error !== null && typeof error === 'object' && typeof error.message === 'string'
         ? error.message

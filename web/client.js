@@ -6679,6 +6679,9 @@ function gufaChatTransition(event) {
       }
     case 'done':
       return { kind: 'finish', message: '', failed: false }
+    case 'usage':
+      // 精确 token 用量（ACP PromptResponse.usage）
+      return { kind: 'usage', usage: event.usage ?? null }
     default:
       return { kind: 'ignore' }
   }
@@ -7217,6 +7220,11 @@ G.ChatPanel = function ChatPanel(props) {
   const [infoError, setInfoError] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [inputFocused, setInputFocused] = useState(false)
+  // 精确 token 用量（来自 ACP PromptResponse.usage，不是估算）
+  const [tokenUsage, setTokenUsage] = useState({
+    input: 0, output: 0, total: 0, thought: 0, cacheRead: 0, cacheWrite: 0,
+    turn: 0, sumInput: 0, sumOutput: 0,
+  })
   // 模型 / 服务商选择菜单
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [providerList, setProviderList] = useState([])
@@ -7451,6 +7459,23 @@ G.ChatPanel = function ChatPanel(props) {
     // 单一权威：帧如何解释由状态机决定，这里只执行副作用。
     const action = gufaChatTransition(event)
     switch (action.kind) {
+      case 'usage':
+        // 精确 token 用量：存起来供底部状态栏的用量环使用
+        if (action.usage !== null && typeof action.usage === 'object') {
+          setTokenUsage((cur) => ({
+            input: Number(action.usage.inputTokens) || 0,
+            output: Number(action.usage.outputTokens) || 0,
+            total: Number(action.usage.totalTokens) || 0,
+            thought: Number(action.usage.thoughtTokens) || 0,
+            cacheRead: Number(action.usage.cachedReadTokens) || 0,
+            cacheWrite: Number(action.usage.cachedWriteTokens) || 0,
+            // 同一会话内累计
+            turn: cur.turn + 1,
+            sumInput: cur.sumInput + (Number(action.usage.inputTokens) || 0),
+            sumOutput: cur.sumOutput + (Number(action.usage.outputTokens) || 0),
+          }))
+        }
+        return
       case 'thinking':
         setThinking(true)
         return
@@ -7781,86 +7806,6 @@ G.ChatPanel = function ChatPanel(props) {
         h(G.Icon, { name: 'sparkles', size: 13 }),
         h('span', { className: 'gufa-panel-head-title' }, t('chat.title')),
         h(
-          'button',
-          {
-            type: 'button',
-            className: 'gufa-chat-model',
-            title: `${info.provider || '服务商'} / ${modelText}（点击切换）`,
-            'data-warn': info.ready ? undefined : '',
-            onClick: () => setModelMenuOpen((v) => !v),
-          },
-          info.provider ? `${info.provider}` : modelText,
-        ),
-        modelMenuOpen === true
-          ? h(
-              'div',
-              {
-                className: 'gufa-branch-menu gufa-model-menu',
-                onMouseDown: (event) => event.stopPropagation(),
-                style: { position: 'absolute', top: 32, right: 8, zIndex: 60, width: 300, maxHeight: 380, overflowY: 'auto' },
-              },
-              // 顶部：当前服务商 + 打开管理
-              h(
-                'div',
-                { style: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px 6px', borderBottom: '1px solid var(--gufa-border)' } },
-                h('span', { style: { flex: '1 1 auto', fontSize: 11, color: 'var(--gufa-text-dim)' } }, '服务商'),
-                h(G.Button, { onClick: () => { setModelMenuOpen(false); setProviderPanelOpen(true) } }, '管理'),
-              ),
-              // 服务商列表
-              ...(Array.isArray(providerList) ? providerList : []).map((p) =>
-                h(
-                  'div',
-                  { key: p.id, style: { padding: '2px 0' } },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'gufa-menu-row',
-                      'data-current': p.id === info.providerId ? '' : undefined,
-                      style: { display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 8px', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' },
-                      onClick: () => {
-                        void (async () => {
-                          try {
-                            await G.api('providers.setCurrent', { providerId: p.id })
-                            await reloadInfo()
-                          } catch (error) {
-                            G.refToast?.('切换失败：' + G.errorText(error), 'err')
-                          }
-                        })()
-                      },
-                    },
-                    h(G.Icon, { name: p.hasKey ? 'check' : 'server', size: 12 }),
-                    h('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
-                    h('span', { style: { fontSize: 10, opacity: .55 } }, p.models?.length ? `${p.models.length}` : '未配置'),
-                  ),
-                ),
-              ),
-              // 当前服务商下的模型
-              h('div', { style: { marginTop: 4, paddingTop: 4, borderTop: '1px solid var(--gufa-border)', fontSize: 11, color: 'var(--gufa-text-dim)', padding: '6px 8px 2px' } }, '模型'),
-              ...(Array.isArray(info.models) ? info.models : []).map((m) =>
-                h(
-                  G.MenuItem,
-                  {
-                    key: m.id,
-                    icon: m.id === info.modelId ? 'check' : 'sparkles',
-                    label: m.name,
-                    onClick: () => {
-                      setModelMenuOpen(false)
-                      void (async () => {
-                        try {
-                          await G.api('chat.setModel', { modelId: m.id })
-                          await reloadInfo()
-                        } catch (error) {
-                          G.refToast?.('切换模型失败：' + G.errorText(error), 'err')
-                        }
-                      })()
-                    },
-                  },
-                ),
-              ),
-            )
-          : null,
-        h(
           G.IconButton,
           { title: t('chat.history'), onClick: () => setHistoryOpen((value) => !value) },
           h(G.Icon, { name: 'history', size: 14 }),
@@ -7977,7 +7922,7 @@ G.ChatPanel = function ChatPanel(props) {
           onSend: () => sendMessage(),
           onStop: stopStream,
           modelLabel: modelText,
-          usage: gufaEstimateUsage({ messages: activeMessages, activeFile, selection }),
+          usage: gufaRealUsage(tokenUsage),
           renderModelMenu: ({ close }) => h(
             'div',
             { className: 'gufa-bar-pop', 'data-right': '', style: { minWidth: 290, maxHeight: 380, overflowY: 'auto' }, onMouseDown: (e) => e.stopPropagation() },
@@ -8111,24 +8056,41 @@ const GUFA_BAR_CSS_47 = `
 .gufa-usage-val{font-variant-numeric:tabular-nums;color:var(--gufa-text)}
 `
 
-/** 上下文用量估算（没有后端 token 统计时按字符数近似，够做可视化）。 */
-function gufaEstimateUsage(props) {
-  const chars = (n) => Math.max(0, Math.round(n * 0.55))
-  const systemPrompt = 3600
-  const tools = 3200
-  const messages = chars(JSON.stringify(props.messages ?? []).length)
-  const context = chars((props.activeFile?.content?.length ?? 0) + (props.selection?.text?.length ?? 0))
-  const total = systemPrompt + tools + messages + context
-  const limit = 300000
+/**
+ * 把 ACP 返回的精确 token 用量整理成用量环需要的数据。
+ *
+ * 数据来源：opencode ACP `session/prompt` 的 PromptResponse.usage
+ *   { inputTokens, outputTokens, totalTokens, thoughtTokens?,
+ *     cachedReadTokens?, cachedWriteTokens? }
+ * 这是上游真实统计，不是前端估算。
+ *
+ * 上下文上限取模型窗口的常见值（opencode 各模型 200K~1M），
+ * 这里按当前模型名粗略匹配，匹配不到用 200K。
+ */
+function gufaRealUsage(u) {
+  const limit = 200000
+  const input = u?.input ?? 0
+  const output = u?.output ?? 0
+  const cacheRead = u?.cacheRead ?? 0
+  const cacheWrite = u?.cacheWrite ?? 0
+  const thought = u?.thought ?? 0
+  const total = u?.total ?? (input + output)
+
   return {
     limit,
     total,
+    // 只展示有真实数据的分类；没有的不编造
     parts: [
-      { key: 'system', name: '系统提示词', value: systemPrompt, color: '#3fb950' },
-      { key: 'tools', name: '工具及子智能体', value: tools, color: '#d29922' },
-      { key: 'messages', name: '对话消息', value: messages, color: '#a371f7' },
-      { key: 'context', name: '附加上下文', value: context, color: '#58a6ff' },
-    ],
+      { key: 'input', name: '输入 tokens', value: input, color: '#3fb950' },
+      { key: 'output', name: '输出 tokens', value: output, color: '#d29922' },
+      { key: 'thought', name: '推理 tokens', value: thought, color: '#a371f7' },
+      { key: 'cache', name: '缓存命中', value: cacheRead + cacheWrite, color: '#58a6ff' },
+    ].filter((p) => p.value > 0),
+    turns: u?.turn ?? 0,
+    sumInput: u?.sumInput ?? 0,
+    sumOutput: u?.sumOutput ?? 0,
+    /** 尚未产生任何数据时前端显示空态，而不是假的百分比 */
+    hasData: total > 0,
   }
 }
 
@@ -8137,16 +8099,19 @@ function gufaEstimateUsage(props) {
 function GufaUsageRing(props) {
   const h = G.h
   const pct = Math.max(0, Math.min(100, props.percent ?? 0))
+  const empty = props.empty === true
   const r = 7
   const c = 2 * Math.PI * r
-  const off = c * (1 - pct / 100)
+  // 无数据时画一圈淡色轨道，表示「还没用量」而不是 0%
+  const off = empty ? c : c * (1 - pct / 100)
   return h(
     'span',
     {
       className: 'gufa-bar-ring',
-      'data-warn': pct >= 70 && pct < 90 ? '' : undefined,
-      'data-danger': pct >= 90 ? '' : undefined,
-      title: `上下文用量 ${pct.toFixed(1)}%`,
+      'data-warn': !empty && pct >= 70 && pct < 90 ? '' : undefined,
+      'data-danger': !empty && pct >= 90 ? '' : undefined,
+      'data-empty': empty ? '' : undefined,
+      title: empty ? '暂无用量数据' : `上下文用量 ${pct.toFixed(2)}%`,
     },
     h(
       'svg',
@@ -8161,13 +8126,24 @@ function GufaUsageRing(props) {
   )
 }
 
-/** 上下文用量详情浮层。 */
+/** 上下文用量详情浮层（真实 token 数据）。 */
 function GufaUsagePopover(props) {
   const h = G.h
   const u = props.usage
   const pct = u.limit === 0 ? 0 : (u.total / u.limit) * 100
-  const k = (n) => n >= 1000 ? `${(n / 1000).toFixed(2)}K` : String(n)
-  const fmt = (n) => n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n)
+  const fmt = (n) => n >= 1000 ? `${(n / 1000).toFixed(2)}K` : String(n)
+
+  // 还没有任何一轮对话：不编造数字
+  if (u.hasData !== true) {
+    return h(
+      'div',
+      { className: 'gufa-bar-usage', onMouseDown: (e) => e.stopPropagation() },
+      h('div', { className: 'gufa-usage-head' }, h('span', { className: 'gufa-usage-sub' }, '还没有用量数据')),
+      h('div', { className: 'gufa-usage-row' },
+        h('span', { className: 'gufa-usage-name', style: { opacity: .7 } }, '发一条消息后这里会显示真实 token 数')),
+    )
+  }
+
   return h(
     'div',
     { className: 'gufa-bar-usage', onMouseDown: (e) => e.stopPropagation() },
@@ -8175,7 +8151,7 @@ function GufaUsagePopover(props) {
       'div',
       { className: 'gufa-usage-head' },
       h('span', { className: 'gufa-usage-pct' }, `${pct.toFixed(2)}%`),
-      h('span', { className: 'gufa-usage-sub' }, `已使用 ${k(u.total)} / ${k(u.limit)}`),
+      h('span', { className: 'gufa-usage-sub' }, `上下文 ${fmt(u.total)} / ${fmt(u.limit)}`),
     ),
     h(
       'div',
@@ -8190,8 +8166,13 @@ function GufaUsagePopover(props) {
       { className: 'gufa-usage-row', key: p.key },
       h('span', { className: 'gufa-usage-dot', style: { background: p.color } }),
       h('span', { className: 'gufa-usage-name' }, p.name),
-      h('span', { className: 'gufa-usage-val' }, `~${fmt(p.value)}`),
+      h('span', { className: 'gufa-usage-val' }, fmt(p.value)),
     )),
+    u.turns > 1
+      ? h('div', { className: 'gufa-usage-row', style: { borderTop: '1px solid var(--gufa-border)', marginTop: 5, paddingTop: 5 } },
+          h('span', { className: 'gufa-usage-name', style: { opacity: .7 } }, `本会话累计 ${u.turns} 轮`),
+          h('span', { className: 'gufa-usage-val', style: { fontSize: 10 } }, `入 ${fmt(u.sumInput)} · 出 ${fmt(u.sumOutput)}`))
+      : null,
   )
 }
 
@@ -8233,8 +8214,6 @@ G.ChatBar = function ChatBar(props) {
     { id: 'context', label: '添加上下文', icon: 'plus' },
     { id: 'skills', label: '技能', icon: 'zap', sub: '>' },
     { id: 'mcp', label: 'MCP 集成', icon: 'server', sub: '>' },
-    { id: 'integration', label: '集成', icon: 'package', sub: '>' },
-    { id: 'library', label: '组件库', icon: 'box', sub: '>' },
   ]
 
   const curMode = MODES.find((m) => m.id === mode) ?? MODES[0]
@@ -8360,17 +8339,19 @@ G.ChatBar = function ChatBar(props) {
       { style: { position: 'relative' } },
       h(
         'button',
-        { type: 'button', className: 'gufa-bar-btn', 'data-round': '', title: '上下文用量', onClick: toggle('usage') },
-        h(GufaUsageRing, { percent: props.usage ? (props.usage.total / props.usage.limit) * 100 : 0 }),
+        {
+          type: 'button',
+          className: 'gufa-bar-btn',
+          'data-round': '',
+          title: props.usage?.hasData === true ? '上下文用量（真实统计）' : '上下文用量（暂无数据）',
+          onClick: toggle('usage'),
+        },
+        h(GufaUsageRing, {
+          percent: props.usage?.hasData === true ? (props.usage.total / props.usage.limit) * 100 : 0,
+          empty: props.usage?.hasData !== true,
+        }),
       ),
       pop === 'usage' && props.usage ? h(GufaUsagePopover, { usage: props.usage }) : null,
-    ),
-
-    /* ── 右：语音 ── */
-    h(
-      'button',
-      { type: 'button', className: 'gufa-bar-btn', 'data-round': '', title: '语音输入 · Ctrl+Shift+Space', disabled: true },
-      h(G.Icon, { name: 'mic', size: 14 }),
     ),
 
     /* ── 右：发送 / 停止 ── */

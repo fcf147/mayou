@@ -19131,8 +19131,12 @@ function runOpencodePrompt(options) {
         prompt: [{ type: "text", text: prompt }]
       });
       const stopReason = result !== null && typeof result === "object" ? result.stopReason : "end_turn";
+      const usage = result !== null && typeof result === "object" && result.usage !== null && typeof result.usage === "object" ? result.usage : null;
+      if (usage !== null) {
+        send({ type: "usage", usage });
+      }
       send(stopReasonToFrame(stopReason));
-      return { stopReason };
+      return { stopReason, usage };
     } catch (error) {
       const message = error !== null && typeof error === "object" && typeof error.message === "string" ? error.message : String(error);
       const detail = stderrBuf.trim() === "" ? "" : `（stderr: ${stderrBuf.trim().slice(0, 300)}）`;
@@ -20100,6 +20104,8 @@ ${ctxSel.content}
             send({ type: "thinking" });
           else if (frame.type === "delta")
             send({ type: "delta", text: frame.text });
+          else if (frame.type === "usage")
+            send({ type: "usage", usage: frame.usage });
           else if (frame.type === "error")
             send({ type: "error", message: frame.message });
         },
