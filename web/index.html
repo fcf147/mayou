@@ -200,6 +200,69 @@
   .gufa-chat-bar .gufa-bar-btn > span {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
   }
+
+  /* ── 浅色主题 ────────────────────────────────────────────────────────
+     深色是默认值（上面 html:root 里那些带 !important 的规则）。
+     浅色通过 html[data-gufa-theme="light"] 提升特异性来覆盖，
+     同样带 !important 才能压过上面的深色 !important。 */
+  html[data-gufa-theme="light"] {
+    --gufa-float-alpha: 1 !important;
+
+    /* 背景层级：白底 → 浅灰面板 → 更深浮层 */
+    --gufa-solid-bg: #ffffff !important;
+    --gufa-solid-layer: #f6f8fa !important;
+    --gufa-solid-layer2: #eaeef2 !important;
+    --gufa-solid-overlay: #dde3e9 !important;
+    --gufa-solid-sidebar: #f6f8fa !important;
+
+    /* 文本：主文本次黑，次要中灰（对比度 14.6:1 / 5.6:1） */
+    --gufa-solid-text: #1f2328 !important;
+    --gufa-solid-text-dim: #59636e !important;
+
+    /* 边框 */
+    --gufa-border: rgba(31, 35, 40, 0.15) !important;
+    --gufa-border-strong: rgba(31, 35, 40, 0.28) !important;
+
+    /* DSH 别名 */
+    --dsw-alias-bg-base: #ffffff !important;
+    --dsw-alias-bg-layer-1: #f6f8fa !important;
+    --dsw-alias-bg-layer-2: #eaeef2 !important;
+    --dsw-alias-bg-overlay: #dde3e9 !important;
+    --dsw-alias-label-primary: #1f2328 !important;
+    --dsw-alias-label-secondary: #59636e !important;
+    --dsw-alias-border-l1: rgba(31, 35, 40, 0.15) !important;
+    --dsw-alias-border-l2: rgba(31, 35, 40, 0.28) !important;
+
+    color-scheme: light;
+  }
+
+  /* body 底色（深色规则里有 !important，这里需要更高特异性） */
+  html[data-gufa-theme="light"] body {
+    background: #ffffff !important;
+    color: #1f2328 !important;
+  }
+
+  /* 滚动条：浅色下换成灰条 */
+  html[data-gufa-theme="light"] ::-webkit-scrollbar-thumb {
+    background: rgba(31, 35, 40, 0.22) !important;
+  }
+  html[data-gufa-theme="light"] ::-webkit-scrollbar-track {
+    background: transparent !important;
+  }
+
+  /* 选中文本 */
+  html[data-gufa-theme="light"] ::selection {
+    background: rgba(9, 105, 218, 0.22) !important;
+    color: #1f2328 !important;
+  }
+
+  /* ── 紧凑密度 ────────────────────────────────────────────────────── */
+  html[data-gufa-density="compact"] .gufa-tree-row { height: 20px !important; }
+  html[data-gufa-density="compact"] .gufa-panel-head { height: 28px !important; }
+  html[data-gufa-density="compact"] .gufa-titlebar { height: 38px !important; }
+  html[data-gufa-density="compact"] .gufa-chat-bar { height: 30px !important; }
+  html[data-gufa-density="compact"] .gufa-tab { height: 28px !important; }
+  html[data-gufa-density="compact"] .gufa-set-row { padding: 7px 0 !important; }
 </style>
 </head>
 <body data-ds-dark-theme="1">

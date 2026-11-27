@@ -10692,6 +10692,145 @@ G.SshPanel = function SshPanel(props) {
   )
 }
 
+/* ─────────────────────── 60-theme-light.js ─────────────────────── */
+/**
+ * 60-theme-light：浅色主题。
+ *
+ * 深色是默认（index.html 里写的 html:root 变量）。
+ * 浅色通过给 <html> 加 data-gufa-theme="light" 覆盖同一组变量，
+ * 并同步 body[data-ds-dark-theme]（G.theme() 靠它判断明暗）。
+ *
+ * 配色原则：对标 VS Code Light+ / GitHub Light，层级靠明度差而非阴影。
+ *   背景  #ffffff（最底）→ #f6f8fa（面板）→ #eaeef2（浮层）
+ *   文本  #1f2328（主）→ #59636e（次）
+ *   边框  rgba(31,35,40,.15) / .28
+ */
+
+/** 浅色主题的全部变量（与深色一一对应）。 */
+const GUFA_LIGHT_VARS = {
+  // ── 背景层级 ──
+  '--gufa-solid-bg': '#ffffff',
+  '--gufa-solid-layer': '#f6f8fa',
+  '--gufa-solid-layer2': '#eaeef2',
+  '--gufa-solid-overlay': '#dde3e9',
+  '--gufa-solid-sidebar': '#f6f8fa',
+
+  // ── 文本 ──
+  '--gufa-solid-text': '#1f2328',
+  '--gufa-solid-text-dim': '#59636e',
+
+  // ── 边框 ──
+  '--gufa-border': 'rgba(31, 35, 40, 0.15)',
+  '--gufa-border-strong': 'rgba(31, 35, 40, 0.28)',
+
+  // ── DSH 别名（官方组件用）──
+  '--dsw-alias-bg-base': '#ffffff',
+  '--dsw-alias-bg-layer-1': '#f6f8fa',
+  '--dsw-alias-bg-layer-2': '#eaeef2',
+  '--dsw-alias-bg-overlay': '#dde3e9',
+  '--dsw-alias-label-primary': '#1f2328',
+  '--dsw-alias-label-secondary': '#59636e',
+  '--dsw-alias-border-l1': 'rgba(31, 35, 40, 0.15)',
+  '--dsw-alias-border-l2': 'rgba(31, 35, 40, 0.28)',
+
+  // ── 派生量 ──
+  '--gufa-float-alpha': '1',
+}
+
+/** 深色主题（恢复用，与 index.html 里的默认值一致）。 */
+const GUFA_DARK_VARS = {
+  '--gufa-solid-bg': '#16181d',
+  '--gufa-solid-layer': '#1e2128',
+  '--gufa-solid-layer2': '#262a33',
+  '--gufa-solid-overlay': '#2e333d',
+  '--gufa-solid-sidebar': '#14161a',
+  '--gufa-solid-text': '#e8e6e0',
+  '--gufa-solid-text-dim': '#a8adb8',
+  '--gufa-border': 'rgba(255, 255, 255, 0.14)',
+  '--gufa-border-strong': 'rgba(255, 255, 255, 0.24)',
+  '--dsw-alias-bg-base': '#16181d',
+  '--dsw-alias-bg-layer-1': '#1e2128',
+  '--dsw-alias-bg-layer-2': '#262a33',
+  '--dsw-alias-bg-overlay': '#2e333d',
+  '--dsw-alias-label-primary': '#e8e6e0',
+  '--dsw-alias-label-secondary': '#a8adb8',
+  '--dsw-alias-border-l1': 'rgba(255, 255, 255, 0.14)',
+  '--dsw-alias-border-l2': 'rgba(255, 255, 255, 0.24)',
+  '--gufa-float-alpha': '1',
+}
+
+/**
+ * 应用主题。
+ * @param {'dark'|'light'} theme
+ */
+G.applyTheme = function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark'
+  try {
+    const root = document.documentElement
+    const vars = next === 'light' ? GUFA_LIGHT_VARS : GUFA_DARK_VARS
+    for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
+
+    // 告诉 CSS 当前是明还是暗（:root[data-gufa-theme] 选择器用）
+    root.setAttribute('data-gufa-theme', next)
+
+    // G.theme() 靠 body 上的这个属性判断明暗，必须同步
+    if (next === 'dark') document.body.setAttribute('data-ds-dark-theme', '1')
+    else document.body.removeAttribute('data-ds-dark-theme')
+
+    // 页面底色（body 上有一条 !important 的深色规则，浅色时要压掉）
+    root.style.setProperty('--gufa-body-bg', next === 'light' ? '#ffffff' : '#16181d')
+    document.body.classList.toggle('gufa-theme-light', next === 'light')
+
+    // Monaco 跟着切换
+    try {
+      const monaco = G.__gufaMonacoRef?.monaco
+      if (monaco?.editor?.setTheme) monaco.editor.setTheme(next === 'light' ? 'vs' : 'vs-dark')
+    } catch { /* ignore */ }
+
+    // xterm 主题（终端配色）
+    try {
+      const term = G.__gufaTermRef
+      if (term !== null && term !== undefined && typeof term.options === 'object' && term.options !== null) {
+        term.options.theme = next === 'light' ? GUFA_TERM_THEME_LIGHT : GUFA_TERM_THEME_DARK
+      }
+    } catch { /* ignore */ }
+
+    G.currentTheme = next
+    return next
+  } catch {
+    return next
+  }
+}
+
+/** xterm 终端配色。 */
+const GUFA_TERM_THEME_DARK = {
+  background: '#16181d',
+  foreground: '#e8e6e0',
+  cursor: '#e8e6e0',
+  selectionBackground: 'rgba(255,255,255,0.22)',
+  black: '#1e2128', red: '#f85149', green: '#3fb950', yellow: '#d29922',
+  blue: '#58a6ff', magenta: '#a371f7', cyan: '#39c5cf', white: '#e8e6e0',
+}
+
+const GUFA_TERM_THEME_LIGHT = {
+  background: '#ffffff',
+  foreground: '#1f2328',
+  cursor: '#1f2328',
+  selectionBackground: 'rgba(31,35,40,0.16)',
+  black: '#1f2328', red: '#cf222e', green: '#1a7f37', yellow: '#9a6700',
+  blue: '#0969da', magenta: '#8250df', cyan: '#1b7c83', white: '#f6f8fa',
+}
+
+/** 读当前主题（优先设置，其次 class）。 */
+G.getTheme = function getTheme() {
+  try {
+    const want = G.getSetting?.('appearance', 'theme', null)
+    if (want === 'light' || want === 'dark') return want
+  } catch { /* ignore */ }
+  return document.documentElement.getAttribute('data-gufa-theme') === 'light' ? 'light' : 'dark'
+}
+
+
 /* ─────────────────────── 59-settings-apply.js ─────────────────────── */
 /**
  * 59-settings-apply：把设置真正作用到界面上。
@@ -10715,6 +10854,10 @@ function gufaApplyAppearance(appearance) {
   try {
     const root = document.documentElement
     if (appearance === null || typeof appearance !== 'object') return
+    // 主题（明/暗）
+    if (appearance.theme === 'light' || appearance.theme === 'dark') {
+      if (typeof G.applyTheme === 'function') G.applyTheme(appearance.theme)
+    }
     // 字号基准：整个界面用 em 派生
     if (Number.isFinite(Number(appearance.fontSize))) {
       root.style.setProperty('--gufa-font-base', `${Number(appearance.fontSize)}px`)
