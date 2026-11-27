@@ -20184,7 +20184,7 @@ class SshSession {
 }
 
 // src/routes-rest.js
-function buildConfigFromProvider(state) {
+function buildConfigFromProvider(state, temperature) {
   const store = state.providerStore;
   if (store === null || store === undefined)
     return state.embeddedConfig;
@@ -20194,20 +20194,24 @@ function buildConfigFromProvider(state) {
     return state.embeddedConfig;
   const modelId = store.currentModel() ?? (cfg.models[0] ?? "");
   const fullModel = providerId === "opencode" ? modelId : `${providerId}/${modelId}`;
+  const temp = Number(temperature ?? state.settingsStore?.get?.("ai")?.temperature);
+  const hasTemp = Number.isFinite(temp) && temp >= 0;
   const config = {
     $schema: "https://opencode.ai/config.json",
     model: fullModel,
     small_model: fullModel,
+    ...hasTemp ? { temperature: temp } : {},
     providers: {
       [providerId]: {
         name: cfg.name,
         package: cfg.package,
         settings: {
           baseURL: cfg.baseURL,
-          ...cfg.apiKey !== "" ? { apiKey: cfg.apiKey } : {}
+          ...cfg.apiKey !== "" ? { apiKey: cfg.apiKey } : {},
+          ...hasTemp ? { temperature: temp } : {}
         },
         models: cfg.models.reduce((acc, m) => {
-          acc[m] = { name: m };
+          acc[m] = { name: m, ...hasTemp ? { options: { temperature: temp } } : {} };
           return acc;
         }, {})
       }
@@ -20267,7 +20271,7 @@ ${ctxSel.content}
         prefixArgs: found.prefixArgs ?? [],
         cwd: state.root,
         prompt: prefix + prompt,
-        embeddedConfig: buildConfigFromProvider(state),
+        embeddedConfig: buildConfigFromProvider(state, body?.temperature),
         onFrame: (frame) => {
           if (frame.type === "thinking")
             send({ type: "thinking" });
@@ -20653,7 +20657,8 @@ function registerTerminalRoutes({ method }, state) {
     const rows = Number(body?.rows ?? 24);
     const id = `t${Date.now()}${Math.floor(Math.random() * 1000)}`;
     const isWin = process.platform === "win32";
-    const shell = isWin ? "powershell.exe" : process.env.SHELL || "/bin/bash";
+    const customShell = state.settingsStore?.get?.("terminal")?.shell ?? "";
+    const shell = typeof customShell === "string" && customShell !== "" ? customShell : isWin ? "powershell.exe" : process.env.SHELL || "/bin/bash";
     const args = isWin ? [
       "-NoLogo",
       "-NoProfile",
@@ -21839,6 +21844,24 @@ var DEFAULT_SETTINGS = {
     trimTrailingWhitespace: false,
     insertFinalNewline: false,
     encoding: "auto"
+  },
+  notifications: {
+    agentDone: true,
+    errors: true,
+    permission: true,
+    sound: false
+  },
+  shortcuts: {
+    sendMessage: "Enter",
+    newChat: "Ctrl+N",
+    commandPalette: "F1",
+    goToFile: "Ctrl+P",
+    formatDocument: "Shift+Alt+F"
+  },
+  advanced: {
+    confirmDelete: true,
+    restoreLastWorkspace: true,
+    logLevel: "info"
   }
 };
 function deepMerge(base, patch) {

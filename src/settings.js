@@ -50,6 +50,27 @@ export const DEFAULT_SETTINGS = {
     insertFinalNewline: false,
     encoding: 'auto',         // auto | utf8 | utf16le
   },
+  // ── 通知 ──
+  notifications: {
+    agentDone: true,        // 回答完成
+    errors: true,           // 出错提醒
+    permission: true,       // 需要授权
+    sound: false,           // 提示音
+  },
+  // ── 快捷键 ──
+  shortcuts: {
+    sendMessage: 'Enter',
+    newChat: 'Ctrl+N',
+    commandPalette: 'F1',
+    goToFile: 'Ctrl+P',
+    formatDocument: 'Shift+Alt+F',
+  },
+  // ── 高级 ──
+  advanced: {
+    confirmDelete: true,
+    restoreLastWorkspace: true,
+    logLevel: 'info',       // info | debug | trace
+  },
 }
 
 /** 深合并：只覆盖用户改过的键，未涉及的保持默认。 */

@@ -7100,6 +7100,9 @@ function gufaChatRequestMessages(messages) {
     if (content === '') continue
     result.push({ role: message.role, content })
   }
+  // 设置里限制了携带历史条数时，只保留最近 N 条（0 = 不限制）
+  const limit = Number(G.getSetting?.('ai', 'maxContextMessages', 0)) || 0
+  if (limit > 0 && result.length > limit) return result.slice(-limit)
   return result
 }
 
@@ -7631,8 +7634,17 @@ G.ChatPanel = function ChatPanel(props) {
     setStreaming(true)
     stickRef.current = true
     const payload = { messages: [...history, { role: 'user', content: text }] }
-    const context = gufaChatBuildContext({ project, activeFile, selection, attachFile, attachSelection })
+    // 设置里开了「自动附带当前文件」时，即使 UI 上的附带开关关着也带上
+    const alwaysFile = G.getSetting?.('ai', 'alwaysIncludeActiveFile', false) === true
+    const context = gufaChatBuildContext({
+      project, activeFile, selection,
+      attachFile: attachFile || alwaysFile,
+      attachSelection,
+    })
     if (context !== null) payload.context = context
+    // 温度：传给后端，由后端写进 provider 配置
+    const temperature = Number(G.getSetting?.('ai', 'temperature', NaN))
+    if (Number.isFinite(temperature)) payload.temperature = temperature
     streamRef.current = { conversationId: updated.id, assistantId, abort: null }
     armWatchdog(updated.id, assistantId)
     try {
@@ -11031,6 +11043,9 @@ const GUFA_SETTINGS_SECTIONS = [
   { id: 'ai', label: 'AI', icon: 'sparkles' },
   { id: 'terminal', label: '终端', icon: 'terminal' },
   { id: 'files', label: '文件', icon: 'files' },
+  { id: 'notifications', label: '通知', icon: 'bell' },
+  { id: 'shortcuts', label: '快捷键', icon: 'keyboard' },
+  { id: 'advanced', label: '高级', icon: 'settings' },
 ]
 
 /** 一项设置：标签 + 说明 + 控件。 */
@@ -11259,24 +11274,90 @@ G.SettingsDialog = function SettingsDialog(props) {
       )
     }
 
-    return h(
-      'div',
-      null,
-      h('div', { className: 'gufa-set-section-title' }, '文件'),
-      h(GufaSetRow, { label: '失焦时保存', hint: '切走窗口时自动保存未落盘的修改' },
-        h(GufaSetSwitch, { value: s.autoSaveOnBlur === true, onChange: (v) => void patch('files', 'autoSaveOnBlur', v) })),
-      h(GufaSetRow, { label: '保存时去掉行尾空格' },
-        h(GufaSetSwitch, { value: s.trimTrailingWhitespace === true, onChange: (v) => void patch('files', 'trimTrailingWhitespace', v) })),
-      h(GufaSetRow, { label: '保存时补末尾换行' },
-        h(GufaSetSwitch, { value: s.insertFinalNewline === true, onChange: (v) => void patch('files', 'insertFinalNewline', v) })),
-      h(GufaSetRow, { label: '读取编码', hint: 'auto = 按 BOM 和内容自动识别（推荐）' },
-        h(GufaSetSelect, {
-          value: s.encoding,
-          onChange: (v) => void patch('files', 'encoding', v),
-          options: [{ value: 'auto', label: '自动识别' }, { value: 'utf8', label: 'UTF-8' }, { value: 'utf16le', label: 'UTF-16 LE' }],
-        })),
-    )
-  }
+    if (section === 'files') {
+      return h(
+        'div',
+        null,
+        h('div', { className: 'gufa-set-section-title' }, '文件'),
+        h(GufaSetRow, { label: '失焦时保存', hint: '切走窗口时自动保存未落盘的修改' },
+          h(GufaSetSwitch, { value: s.autoSaveOnBlur === true, onChange: (v) => void patch('files', 'autoSaveOnBlur', v) })),
+        h(GufaSetRow, { label: '保存时去掉行尾空格' },
+          h(GufaSetSwitch, { value: s.trimTrailingWhitespace === true, onChange: (v) => void patch('files', 'trimTrailingWhitespace', v) })),
+        h(GufaSetRow, { label: '保存时补末尾换行' },
+          h(GufaSetSwitch, { value: s.insertFinalNewline === true, onChange: (v) => void patch('files', 'insertFinalNewline', v) })),
+        h(GufaSetRow, { label: '读取编码', hint: 'auto = 按 BOM 和内容自动识别（推荐）' },
+          h(GufaSetSelect, {
+            value: s.encoding,
+            onChange: (v) => void patch('files', 'encoding', v),
+            options: [{ value: 'auto', label: '自动识别' }, { value: 'utf8', label: 'UTF-8' }, { value: 'utf16le', label: 'UTF-16 LE' }],
+          })),
+      )
+    }
+
+    if (section === 'notifications') {
+        return h(
+          'div',
+          null,
+          h('div', { className: 'gufa-set-section-title' }, '通知'),
+          h(GufaSetRow, { label: '回答完成时提醒', hint: 'AI 回复结束后弹提示' },
+            h(GufaSetSwitch, { value: s.agentDone === true, onChange: (v) => void patch('notifications', 'agentDone', v) })),
+          h(GufaSetRow, { label: '出错时提醒' },
+            h(GufaSetSwitch, { value: s.errors === true, onChange: (v) => void patch('notifications', 'errors', v) })),
+          h(GufaSetRow, { label: '需要授权时提醒', hint: 'AI 请求执行命令时' },
+            h(GufaSetSwitch, { value: s.permission === true, onChange: (v) => void patch('notifications', 'permission', v) })),
+          h(GufaSetRow, { label: '提示音' },
+            h(GufaSetSwitch, { value: s.sound === true, onChange: (v) => void patch('notifications', 'sound', v) })),
+        )
+      }
+
+      if (section === 'shortcuts') {
+        const keys = [
+          { k: 'sendMessage', label: '发送消息' },
+          { k: 'newChat', label: '新建对话' },
+          { k: 'commandPalette', label: '命令面板' },
+          { k: 'goToFile', label: '快速打开文件' },
+          { k: 'formatDocument', label: '格式化文档' },
+        ]
+        return h(
+          'div',
+          null,
+          h('div', { className: 'gufa-set-section-title' }, '快捷键'),
+          ...keys.map((item) => h(GufaSetRow, { key: item.k, label: item.label },
+            h('input', {
+              className: 'gufa-set-input',
+              style: { width: 140 },
+              value: s[item.k] ?? '',
+              onChange: (e) => void patch('shortcuts', item.k, e.target.value),
+            }))),
+          h('div', { className: 'gufa-set-note', style: { marginTop: 12 } },
+            '快捷键暂为展示与记录用；实际按键仍以界面提示为准。'),
+        )
+      }
+
+      if (section === 'advanced') {
+        return h(
+          'div',
+          null,
+          h('div', { className: 'gufa-set-section-title' }, '高级'),
+          h(GufaSetRow, { label: '删除前确认', hint: '删除文件/目录时二次确认' },
+            h(GufaSetSwitch, { value: s.confirmDelete === true, onChange: (v) => void patch('advanced', 'confirmDelete', v) })),
+          h(GufaSetRow, { label: '启动时恢复上次工作区' },
+            h(GufaSetSwitch, { value: s.restoreLastWorkspace === true, onChange: (v) => void patch('advanced', 'restoreLastWorkspace', v) })),
+          h(GufaSetRow, { label: '日志级别', hint: '排查问题时调到 debug' },
+            h(GufaSetSelect, {
+              value: s.logLevel,
+              onChange: (v) => void patch('advanced', 'logLevel', v),
+              options: [
+                { value: 'info', label: '正常' },
+                { value: 'debug', label: '详细' },
+                { value: 'trace', label: '全部' },
+              ],
+            })),
+          h('div', { className: 'gufa-set-note', style: { marginTop: 14 } },
+            '日志文件：%LOCALAPPDATA%\\CodeBuddy\\boot.log'),
+        )
+      }
+    }
 
   return h(
     'div',
@@ -15803,6 +15884,25 @@ G.GufaApp = function GufaApp(props) {
 
   flushBuffersRef.current = flushEditorBuffers
 
+
+  /* 失焦保存：设置里开了 autoSaveOnBlur（或在 onFocusChange 模式下）时，
+     把所有有改动的标签静默保存。复用上面的 autoSaveTimersRef 之外的独立通道。 */
+  useEffect(() => {
+    const onBlur = () => {
+      const mode = G.getSetting?.('editor', 'autoSave', 'off')
+      const byBlur = G.getSetting?.('files', 'autoSaveOnBlur', false) === true
+      if (mode !== 'onFocusChange' && !byBlur) return
+      for (const tab of tabsRef.current) {
+        if (tab === null || tab.dirty !== true) continue
+        const isCompare = tab.kind === 'diff' && tab.diff !== null && tab.diff !== undefined && tab.diff.compare === true
+        if (isCompare) void saveCompareRef.current?.(tab.path)
+        else void saveFileRef2.current?.(tab.path)
+      }
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
+
   const scheduleEditorFlush = useCallback(() => {
     if (flushTimerRef.current !== null) window.clearTimeout(flushTimerRef.current)
     flushTimerRef.current = window.setTimeout(() => {
@@ -15842,7 +15942,14 @@ G.GufaApp = function GufaApp(props) {
     if (tab === undefined) return
     if (tab.external === true) return
     /* 缓冲里可能有比 tabs 更新的内容（按键后 300ms 内保存/自动保存） */
-    const content = editorBuffersRef.current.has(path) ? editorBuffersRef.current.get(path) : tab.content
+    let content = editorBuffersRef.current.has(path) ? editorBuffersRef.current.get(path) : tab.content
+    // 保存前按设置整理文本
+    if (G.getSetting?.('files', 'trimTrailingWhitespace', false) === true) {
+      content = String(content).replace(/[ \t]+(?=\r?\n|$)/g, '')
+    }
+    if (G.getSetting?.('files', 'insertFinalNewline', false) === true) {
+      if (content !== '' && !content.endsWith('\n')) content = `${content}\n`
+    }
     if (content === tab.savedContent) {
       editorBuffersRef.current.delete(path)
       if (tab.dirty === true) patchTab(path, { content, dirty: false })
@@ -16410,14 +16517,26 @@ G.GufaApp = function GufaApp(props) {
     }
   }, [openExternalTab])
 
-  /* 自动保存：dirty 后 700ms 静默保存（普通文件 / 工作树 diff / 两文件对比） */
-  const saveFileRef = useRef(null)
+  /* 自动保存：dirty 后静默保存（普通文件 / 工作树 diff / 两文件对比）
+     延迟与开关来自设置 editor.autoSave / autoSaveDelay：
+       off            → 不自动保存
+       afterDelay     → autoSaveDelay 毫秒后保存（默认 1000）
+       onFocusChange  → 由窗口 blur 时统一保存（下面按 off 处理，交给 blur 钩子） */
+  const saveFileRef2 = useRef(null)
   const saveCompareRef = useRef(null)
-  saveFileRef.current = saveFile
+  saveFileRef2.current = saveFile
   saveCompareRef.current = saveCompareTab
   const autoSaveTimersRef = useRef(new Map())
   useEffect(() => {
+    const mode = G.getSetting?.('editor', 'autoSave', 'off')
     const timers = autoSaveTimersRef.current
+    if (mode !== 'afterDelay') {
+      // 非「延迟保存」模式：清掉所有排队的定时器
+      for (const timer of timers.values()) window.clearTimeout(timer)
+      timers.clear()
+      return undefined
+    }
+    const delay = Math.max(200, Number(G.getSetting?.('editor', 'autoSaveDelay', 1000)) || 1000)
     for (const tab of tabs) {
       if (tab === null || tab.dirty !== true) continue
       if (timers.has(tab.path)) continue
@@ -16425,8 +16544,8 @@ G.GufaApp = function GufaApp(props) {
         timers.delete(tab.path)
         const isCompare = tab.kind === 'diff' && tab.diff !== null && tab.diff !== undefined && tab.diff.compare === true
         if (isCompare) void saveCompareRef.current?.(tab.path)
-        else void saveFileRef.current?.(tab.path)
-      }, 700)
+        else void saveFileRef2.current?.(tab.path)
+      }, delay)
       timers.set(tab.path, timer)
     }
     for (const [path, timer] of [...timers]) {

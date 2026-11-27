@@ -63,7 +63,7 @@ function listModels(state) {
  * 与原来写死 kilo 的区别：服务商、baseURL、apiKey、模型都由用户配置驱动。
  * 未配置任何服务商时回落到内置的 opencode 免费通道。
  */
-function buildConfigFromProvider(state) {
+function buildConfigFromProvider(state, temperature) {
   const store = state.providerStore
   if (store === null || store === undefined) return state.embeddedConfig
 
@@ -75,10 +75,15 @@ function buildConfigFromProvider(state) {
   // opencode 官方通道的 model 名不带 provider 前缀，其它服务商需要 provider/model
   const fullModel = providerId === 'opencode' ? modelId : `${providerId}/${modelId}`
 
+  // 温度：来自设置（请求级覆盖优先，其次用户设置，最后不写）
+  const temp = Number(temperature ?? state.settingsStore?.get?.('ai')?.temperature)
+  const hasTemp = Number.isFinite(temp) && temp >= 0
+
   const config = {
     $schema: 'https://opencode.ai/config.json',
     model: fullModel,
     small_model: fullModel,
+    ...(hasTemp ? { temperature: temp } : {}),
     providers: {
       [providerId]: {
         name: cfg.name,
@@ -86,9 +91,10 @@ function buildConfigFromProvider(state) {
         settings: {
           baseURL: cfg.baseURL,
           ...(cfg.apiKey !== '' ? { apiKey: cfg.apiKey } : {}),
+          ...(hasTemp ? { temperature: temp } : {}),
         },
         models: cfg.models.reduce((acc, m) => {
-          acc[m] = { name: m }
+          acc[m] = { name: m, ...(hasTemp ? { options: { temperature: temp } } : {}) }
           return acc
         }, {}),
       },
@@ -195,7 +201,7 @@ export function registerChatRoutes(api, state, bridge) {
         cwd: state.root,
         prompt: prefix + prompt,
         // 若用户切换过模型，把 model 字段改写后再交给后端
-        embeddedConfig: buildConfigFromProvider(state),
+        embeddedConfig: buildConfigFromProvider(state, body?.temperature),
         onFrame: (frame) => {
           if (frame.type === 'thinking') send({ type: 'thinking' })
           else if (frame.type === 'delta') send({ type: 'delta', text: frame.text })
@@ -588,7 +594,11 @@ export function registerTerminalRoutes({ method }, state) {
     // 通过环境变量 + 启动参数把编码切成 UTF-8，同时保持真正的交互式 shell
     // （不用 Read-Host 包循环，否则会丢掉行编辑 / Tab 补全）。
     const isWin = process.platform === 'win32'
-    const shell = isWin ? 'powershell.exe' : (process.env.SHELL || '/bin/bash')
+    // 设置里指定了 shell 就用它，否则用平台默认
+    const customShell = state.settingsStore?.get?.('terminal')?.shell ?? ''
+    const shell = typeof customShell === 'string' && customShell !== ''
+      ? customShell
+      : (isWin ? 'powershell.exe' : (process.env.SHELL || '/bin/bash'))
     const args = isWin
       ? ['-NoLogo', '-NoProfile', '-NoExit', '-Command',
          '$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; try { chcp 65001 | Out-Null } catch {}']
