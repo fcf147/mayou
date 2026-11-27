@@ -11024,6 +11024,17 @@ G.applyTheme = function applyTheme(theme) {
       if (monaco?.editor?.setTheme) monaco.editor.setTheme(next === 'light' ? 'vs' : 'vs-dark')
     } catch { /* ignore */ }
 
+    // 原生窗口外观（边框/标题栏/背景）跟随，避免深色界面顶一条白边
+    try {
+      if (typeof window.__setWindowTheme === 'function') void window.__setWindowTheme(next)
+    } catch { /* ignore */ }
+
+    // 原生菜单栏开关
+    try {
+      const showMenu = G.getSetting?.('advanced', 'showMenuBar', false) === true
+      if (typeof window.__setMenuBar === 'function') void window.__setMenuBar(showMenu)
+    } catch { /* ignore */ }
+
     // xterm 主题（终端配色）
     try {
       const term = G.__gufaTermRef
@@ -11589,7 +11600,15 @@ G.SettingsDialog = function SettingsDialog(props) {
           'div',
           null,
           h('div', { className: 'gufa-set-section-title' }, '高级'),
-          h(GufaSetRow, { label: '删除前确认', hint: '删除文件/目录时二次确认' },
+          h(GufaSetRow, { label: '显示原生菜单栏', hint: '顶部「文件/编辑/视图/窗口」；默认关闭，界面自带标题栏' },
+          h(GufaSetSwitch, {
+            value: s.showMenuBar === true,
+            onChange: (v) => {
+              void patch('advanced', 'showMenuBar', v)
+              try { void window.__setMenuBar?.(v) } catch { /* ignore */ }
+            },
+          })),
+        h(GufaSetRow, { label: '删除前确认', hint: '删除文件/目录时二次确认' },
             h(GufaSetSwitch, { value: s.confirmDelete === true, onChange: (v) => void patch('advanced', 'confirmDelete', v) })),
           h(GufaSetRow, { label: '启动时恢复上次工作区' },
             h(GufaSetSwitch, { value: s.restoreLastWorkspace === true, onChange: (v) => void patch('advanced', 'restoreLastWorkspace', v) })),

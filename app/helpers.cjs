@@ -21858,6 +21858,7 @@ var DEFAULT_SETTINGS = {
     formatDocument: "Shift+Alt+F"
   },
   advanced: {
+    showMenuBar: false,
     confirmDelete: true,
     restoreLastWorkspace: true,
     logLevel: "info"

@@ -26,6 +26,24 @@ contextBridge.exposeInMainWorld('__notify', async (payload) => {
   }
 })
 
+// 主题切换时同步原生窗口外观（消除深色界面顶白边）
+contextBridge.exposeInMainWorld('__setWindowTheme', async (theme) => {
+  try {
+    return await ipcRenderer.invoke('codebuddy:setTheme', theme ?? 'dark')
+  } catch {
+    return { ok: false, reason: 'ipc-error' }
+  }
+})
+
+// 原生菜单栏显示/隐藏
+contextBridge.exposeInMainWorld('__setMenuBar', async (show) => {
+  try {
+    return await ipcRenderer.invoke('codebuddy:setMenuBar', show === true)
+  } catch {
+    return { ok: false, reason: 'ipc-error' }
+  }
+})
+
 // 摸鱼（全屏系统更新伪装）：进出时切换真正的全屏 + 注册全局退出快捷键
 contextBridge.exposeInMainWorld('__updateScreen', async (open) => {
   try {

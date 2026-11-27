@@ -66,6 +66,7 @@ export const DEFAULT_SETTINGS = {
   },
   // ── 高级 ──
   advanced: {
+    showMenuBar: false,       // 是否显示原生菜单栏（文件/编辑/视图…）
     confirmDelete: true,
     restoreLastWorkspace: true,
     logLevel: 'info',       // info | debug | trace

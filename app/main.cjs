@@ -32,7 +32,7 @@ logLine('resourcesPath=' + (process.resourcesPath || '(none)'))
 logLine('ELECTRON_RUN_AS_NODE=' + String(process.env.ELECTRON_RUN_AS_NODE))
 
 // ---- 虚拟 GPU 兼容：必须在 ready 之前调用 ----
-const { app, BrowserWindow, dialog, shell, ipcMain, Menu, globalShortcut, Notification } = require('electron')
+const { app, BrowserWindow, dialog, shell, ipcMain, Menu, globalShortcut, Notification, nativeTheme } = require('electron')
 try {
   app.disableHardwareAcceleration()
   logLine('disableHardwareAcceleration OK')
@@ -81,6 +81,8 @@ let serverInfo = null
  * 中文菜单：Electron 默认菜单是英文（File / Edit / View / Window），
  * 独立版面向中文用户，这里换成本地化的一套，并去掉与产品无关的项。
  */
+let appMenuTemplate = null
+
 function buildMenu() {
   const devTools = { role: 'toggleDevTools', label: '开发者工具' }
   const template = [
@@ -129,7 +131,8 @@ function buildMenu() {
     },
   ]
   try {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+    appMenuTemplate = template
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
     logLine('menu installed (zh)')
   } catch (e) { logLine('menu install failed: ' + e) }
 }
@@ -233,6 +236,10 @@ async function boot() {
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
     backgroundColor: '#1e1e1e',
     title: '古法编程',
+    // 隐藏原生菜单栏：界面里已有自定义标题栏（.gufa-titlebar），
+    // 原生「文件/编辑/视图/窗口」是重复的一层，而且白底跟深色界面割裂。
+    // 用 Alt 仍可临时唤出（Windows 默认行为），不损失功能。
+    autoHideMenuBar: true,
     // 关键：不要用 show:false 等 ready-to-show——该事件在加载失败时永不触发，
     // 会让窗口一直隐藏，表现为"双击完全没反应"。先显示，再加载。
     show: true,
@@ -242,6 +249,28 @@ async function boot() {
       preload: path.join(__dirname, 'preload.cjs'),
     },
   })
+  // 不让原生菜单占据窗口顶部（配合 autoHideMenuBar）
+  // 按设置决定是否显示：默认隐藏，因为界面自带标题栏
+  try {
+    const showMenu = settingsStore?.get?.('advanced')?.showMenuBar === true
+    if (showMenu) {
+      win.setAutoHideMenuBar(false)
+      win.setMenuBarVisibility(true)
+    } else {
+      win.setAutoHideMenuBar(true)
+      win.setMenuBarVisibility(false)
+      // 彻底移除（setMenuBarVisibility 在部分版本不移除布局）
+      Menu.setApplicationMenu(null)
+    }
+  } catch { /* ignore */ }
+  // 窗口边框/标题栏跟随应用主题，避免深色界面顶着一条白边
+  try {
+    const settingsTheme = settingsStore?.get?.('appearance')?.theme
+    if (nativeTheme !== undefined) {
+      nativeTheme.themeSource = settingsTheme === 'light' ? 'light' : 'dark'
+    }
+    win.setBackgroundColor('#16181d')
+  } catch { /* ignore */ }
   logLine('BrowserWindow constructed, visible=' + win.isVisible())
 
   // 双保险：无论 ready-to-show 是否触发，5 秒后都确保窗口可见
@@ -262,6 +291,41 @@ async function boot() {
 
   // 摸鱼（全屏系统更新伪装）时的全屏切换 + 全局退出快捷键。
   // 全局注册 Ctrl+Alt+Q：即使焦点不在页面里也能退出，避免把用户困在全屏画面。
+  // 主题切换时同步原生窗口外观（边框、标题栏、菜单）
+  ipcMain.handle('codebuddy:setTheme', async (_event, theme) => {
+    try {
+      if (nativeTheme !== undefined) nativeTheme.themeSource = theme === 'light' ? 'light' : 'dark'
+      if (win !== null && !win.isDestroyed()) {
+        win.setBackgroundColor(theme === 'light' ? '#ffffff' : '#16181d')
+      }
+      return { ok: true, dark: nativeTheme?.shouldUseDarkColors === true }
+    } catch (e) {
+      return { ok: false, reason: String(e) }
+    }
+  })
+
+  // 原生菜单栏显示/隐藏（默认隐藏，界面自带标题栏）
+  ipcMain.handle('codebuddy:setMenuBar', async (_event, show) => {
+    try {
+      if (win === null || win.isDestroyed()) return { ok: false, reason: 'no-window' }
+      const visible = show === true
+      if (visible) {
+        // 恢复：重建菜单并显示
+        if (appMenuTemplate !== null) Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate))
+        win.setAutoHideMenuBar(false)
+        win.setMenuBarVisibility(true)
+      } else {
+        // 隐藏：直接移除应用菜单（setMenuBarVisibility 在部分版本不生效）
+        Menu.setApplicationMenu(null)
+        win.setMenuBarVisibility(false)
+        win.setAutoHideMenuBar(true)
+      }
+      return { ok: true, visible }
+    } catch (e) {
+      return { ok: false, reason: String(e) }
+    }
+  })
+
   // 系统通知：前端在「回答完成 / 出错 / 需要授权」时调用。
   // 只有主进程能创建 Notification，渲染进程通过 preload 桥过来。
   ipcMain.handle('codebuddy:notify', async (_event, payload) => {
