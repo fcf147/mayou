@@ -9175,6 +9175,18 @@ G.Explorer = function Explorer(props) {
                 })
               : null,
             h(G.MenuItem, { icon: 'files', label: t('explorer.copy'), onClick: closeAnd(() => copySelection(entries.map((item) => item.path))) }),
+            // 把选中的文件/目录作为 @ 引用加进对话（与输入框里打 @ 选文件等价）
+            h(G.MenuItem, {
+              icon: 'sparkles',
+              label: '添加到对话',
+              onClick: closeAnd(() => {
+                const paths = entries.map((item) => item.path).filter(Boolean)
+                if (paths.length === 0) return
+                const refs = paths.map((p) => G.mentionOfPath(p)).join(' ')
+                const ok = G.insertIntoComposer(refs + ' ')
+                if (!ok) G.refToast?.('无法写入输入框，请手动输入 @ 引用', 'err')
+              }),
+            }),
             h(G.MenuItem, { icon: 'folder-open', label: t('explorer.paste'), onClick: closeAnd(() => void pasteInto(targetDir)) }),
             single
               ? h(G.MenuItem, { icon: 'folder-open', label: t('explorer.revealInFinder'), onClick: closeAnd(() => revealPath(menu.path)) })
@@ -11675,6 +11687,25 @@ G.insertIntoComposer = function insertIntoComposer(text) {
           }
         }
       }
+    }
+  } catch {
+    /* fall through */
+  }
+  try {
+    // 独立版：直接写进我们自己的 textarea（没有官方 composer）
+    const own = document.querySelector('textarea.gufa-chat-input')
+    if (own !== null) {
+      const start = typeof own.selectionStart === 'number' ? own.selectionStart : own.value.length
+      const end = typeof own.selectionEnd === 'number' ? own.selectionEnd : own.value.length
+      const next = `${own.value.slice(0, start)}${text}${own.value.slice(end)}`
+      // React 受控组件必须走原生 setter + input 事件，否则状态不同步
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+      setter.call(own, next)
+      own.dispatchEvent(new Event('input', { bubbles: true }))
+      const pos = start + text.length
+      try { own.setSelectionRange(pos, pos) } catch { /* ignore */ }
+      own.focus()
+      return true
     }
   } catch {
     /* fall through */
