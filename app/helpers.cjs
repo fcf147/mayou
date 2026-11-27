@@ -19377,8 +19377,19 @@ function registerFsRoutes({ method }, state) {
     if (st.size > 8 * 1024 * 1024) {
       return { path: rel, content: "", language: "plaintext", revision: String(st.mtimeMs), tooLarge: true };
     }
-    const content = await import_promises.readFile(abs, "utf-8");
-    return { path: rel, content, language: langOf(rel), revision: String(st.mtimeMs) };
+    const buf = await import_promises.readFile(abs);
+    const decoded = decodeTextFile(buf);
+    if (decoded.binary === true) {
+      return { path: rel, content: "", language: "plaintext", revision: String(st.mtimeMs), binary: true };
+    }
+    return {
+      path: rel,
+      content: decoded.text,
+      language: langOf(rel),
+      revision: String(st.mtimeMs),
+      encoding: decoded.encoding,
+      hadBom: decoded.hadBom === true
+    };
   });
   method("fs.write", async (body) => {
     const root = state.root;
@@ -19398,9 +19409,20 @@ function registerFsRoutes({ method }, state) {
       }
     }
     await import_promises.mkdir(import_node_path2.dirname(abs), { recursive: true });
-    await import_promises.writeFile(abs, content, "utf-8");
+    const encoding = typeof body?.encoding === "string" && body.encoding !== "" ? body.encoding : "utf8";
+    const hadBom = body?.hadBom === true;
+    if (encoding === "gbk") {
+      throw httpError(400, "该文件是 GBK 编码，暂不支持保存以免损坏内容（可用外部编辑器修改）", "ENCODING_UNSUPPORTED");
+    }
+    await import_promises.writeFile(abs, encodeTextFile(content, encoding, hadBom));
     const st = await import_promises.stat(abs);
-    return { path: rel, revision: String(st.mtimeMs), size: st.size, bytes: Buffer.byteLength(content) };
+    return {
+      path: rel,
+      revision: String(st.mtimeMs),
+      size: st.size,
+      bytes: Buffer.byteLength(content),
+      encoding
+    };
   });
   method("fs.stat", async (body) => {
     const rel = typeof body?.path === "string" ? body.path : "";
@@ -19589,6 +19611,73 @@ function registerFsRoutes({ method }, state) {
     }
     return { replacedFiles };
   });
+}
+function decodeTextFile(buf) {
+  if (buf.length === 0)
+    return { text: "", encoding: "utf8", hadBom: false };
+  if (buf.length >= 3 && buf[0] === 239 && buf[1] === 187 && buf[2] === 191) {
+    return { text: buf.subarray(3).toString("utf-8"), encoding: "utf8", hadBom: true };
+  }
+  if (buf.length >= 2 && buf[0] === 255 && buf[1] === 254) {
+    return { text: buf.subarray(2).toString("utf16le"), encoding: "utf16le", hadBom: true };
+  }
+  if (buf.length >= 2 && buf[0] === 254 && buf[1] === 255) {
+    const swapped = Buffer.from(buf.subarray(2));
+    if (swapped.length % 2 === 1)
+      return { binary: true };
+    swapped.swap16();
+    return { text: swapped.toString("utf16le"), encoding: "utf16be", hadBom: true };
+  }
+  const sample = buf.subarray(0, Math.min(buf.length, 4096));
+  let evenZero = 0;
+  let oddZero = 0;
+  for (let i = 0;i < sample.length; i += 1) {
+    if (sample[i] === 0) {
+      if (i % 2 === 0)
+        evenZero += 1;
+      else
+        oddZero += 1;
+    }
+  }
+  const half = Math.max(1, Math.floor(sample.length / 2));
+  if (oddZero > half * 0.6 && evenZero < half * 0.1) {
+    return { text: buf.toString("utf16le"), encoding: "utf16le", hadBom: false };
+  }
+  if (evenZero > half * 0.6 && oddZero < half * 0.1) {
+    const swapped = Buffer.from(buf);
+    if (swapped.length % 2 === 1)
+      return { binary: true };
+    swapped.swap16();
+    return { text: swapped.toString("utf16le"), encoding: "utf16be", hadBom: false };
+  }
+  const utf8 = buf.toString("utf-8");
+  const replacement = (utf8.match(/\uFFFD/g) ?? []).length;
+  if (sample.includes(0) && replacement > sample.length * 0.1)
+    return { binary: true };
+  if (replacement >= buf.length * 0.05) {
+    try {
+      const gbk = new TextDecoder("gbk", { fatal: false }).decode(buf);
+      if (gbk !== "" && !gbk.includes("�"))
+        return { text: gbk, encoding: "gbk", hadBom: false };
+    } catch {}
+    return { binary: true };
+  }
+  return { text: utf8, encoding: "utf8", hadBom: false };
+}
+function encodeTextFile(text, encoding, hadBom) {
+  const enc = typeof encoding === "string" ? encoding : "utf8";
+  const str = String(text);
+  if (enc === "utf16le") {
+    const body = Buffer.from(str, "utf16le");
+    return hadBom === true ? Buffer.concat([Buffer.from([255, 254]), body]) : body;
+  }
+  if (enc === "utf16be") {
+    const body = Buffer.from(str, "utf16le");
+    body.swap16();
+    return hadBom === true ? Buffer.concat([Buffer.from([254, 255]), body]) : body;
+  }
+  const body = Buffer.from(str, "utf-8");
+  return hadBom === true ? Buffer.concat([Buffer.from([239, 187, 191]), body]) : body;
 }
 async function searchFiles(root, query, opts = {}) {
   const maxFiles = Number(opts.maxFiles ?? 200);

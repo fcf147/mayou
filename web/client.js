@@ -3102,9 +3102,12 @@ G.registerTemplateLanguages = function registerTemplateLanguages(monaco) {
           }
           gufaEnsureWorkerEnvironment()
           gufaConfigureLoader(loader)
-          loader(['vs/editor/editor.main'], () => succeed(), (error) => {
+          // 中文界面：先加载 Monaco 自带的 nls.messages.zh-cn.js，
+          // 它会设置 globalThis._VSCODE_NLS_MESSAGES，必须在 editor.main 之前。
+          const withNls = () => loader(['vs/editor/editor.main'], () => succeed(), (error) => {
             fail(new Error(`Monaco 模块加载失败：${String(error)}`))
           })
+          loader(['vs/nls.messages.zh-cn'], () => withNls(), () => withNls())
         } catch (error) {
           fail(error)
         }
@@ -3477,6 +3480,71 @@ const GUFA_LINT_ENABLED = true
     }
   }
 
+  /**
+   * 右键「添加到对话」：把选中的代码作为 @ 引用 + 代码块加进输入框。
+   *
+   * 两种形态：
+   *   - 有选区：`@相对路径:#L起-末` 加代码围栏，让 AI 明确知道是哪几行
+   *   - 无选区：只加文件引用 `@相对路径`
+   */
+  function gufaBindAddToChat(monacoInstance, editor, propsRef) {
+    try {
+      editor.addAction({
+        id: 'gufa.addToChat',
+        label: '添加到对话',
+        contextMenuGroupId: '1_gufa',
+        contextMenuOrder: 1,
+        run: () => {
+          try {
+            const root = propsRef?.current?.root ?? ''
+            const model = editor.getModel()
+            if (model === null) return
+            // uri 形如 file:///D:/proj/src/a.js → path 为 /D:/proj/src/a.js，
+            // 去掉开头的 / 得到盘符开头的原生路径，再剥掉工作区前缀。
+            const uriPath = typeof model.uri?.path === 'string'
+              ? model.uri.path.replace(/^\/(?=[A-Za-z]:)/, '').replace(/^\/+/, '')
+              : ''
+            let rel = uriPath
+            if (root !== '' && uriPath !== '') {
+              const normRoot = String(root).replace(/\\/g, '/').replace(/\/+$/, '')
+              const normPath = uriPath.replace(/\\/g, '/')
+              // 去掉工作区前缀（大小写不敏感，Windows 盘符常见差异）
+              if (normPath.toLowerCase().startsWith(normRoot.toLowerCase() + '/')) {
+                rel = normPath.slice(normRoot.length + 1)
+              } else if (normPath.toLowerCase() === normRoot.toLowerCase()) {
+                rel = ''
+              }
+            }
+            const selection = editor.getSelection()
+            const selected = selection === null ? '' : model.getValueInRange(selection)
+            const ref = rel !== '' ? G.mentionOfPath(rel) : ''
+
+            if (selected === '' || selected === undefined) {
+              // 没选中：只加文件引用
+              if (ref !== '') G.insertIntoComposer(`${ref} `)
+              else G.refToast?.('拿不到当前文件路径', 'err')
+              return
+            }
+
+            const startLine = selection.startLineNumber
+            const endLine = selection.endLineNumber
+            const range = startLine === endLine ? `L${startLine}` : `L${startLine}-${endLine}`
+            // 用围栏包住代码，并标注语言便于高亮
+            const lang = model.getLanguageId?.() ?? ''
+            const payload = `${ref}:${range}\n\`\`\`${lang}\n${selected}\n\`\`\`\n`
+            const ok = G.insertIntoComposer(payload)
+            if (!ok) G.refToast?.('无法写入输入框', 'err')
+            else G.refToast?.('已添加到对话', 'ok')
+          } catch (e) {
+            G.refToast?.('添加失败：' + G.errorText(e), 'err')
+          }
+        },
+      })
+    } catch {
+      /* ignore */
+    }
+  }
+
   function GufaEditorPaneComponent(props) {
     const tabs = useMemo(() => (Array.isArray(props.tabs) ? props.tabs : []), [props.tabs])
     const activePath = typeof props.activePath === 'string' ? props.activePath : null
@@ -3726,6 +3794,7 @@ const GUFA_LINT_ENABLED = true
             editor = instance
             editorRef.current = instance
             gufaBindSelectAllOccurrences(monaco, instance)
+            try { gufaBindAddToChat(monaco, instance, propsRef) } catch { /* ignore */ }
             try {
               try {
               G.__gufaEditorController = {
@@ -15141,6 +15210,9 @@ G.GufaApp = function GufaApp(props) {
         path: tab.path,
         content,
         expectedRevision: tab.revision,
+        // 带上原文件编码，让后端按同样编码写回（UTF-16 文件不会被破坏）
+        encoding: tab.encoding,
+        hadBom: tab.hadBom,
       })
       editorBuffersRef.current.delete(path)
       patchTab(path, { content, revision: result.revision, savedRevision: result.revision, savedContent: content, dirty: false, size: result.size })

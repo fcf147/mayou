@@ -147,8 +147,25 @@ export function registerFsRoutes({ method }, state) {
     if (st.size > 8 * 1024 * 1024) {
       return { path: rel, content: '', language: 'plaintext', revision: String(st.mtimeMs), tooLarge: true }
     }
-    const content = await readFile(abs, 'utf-8')
-    return { path: rel, content, language: langOf(rel), revision: String(st.mtimeMs) }
+
+    // 先读原始字节，按 BOM / 启发式判断编码，别一律当 UTF-8——
+    // 否则 UTF-16 的文本文件（如 Windows 的 .rdp）会整篇乱码。
+    const buf = await readFile(abs)
+    const decoded = decodeTextFile(buf)
+
+    if (decoded.binary === true) {
+      return { path: rel, content: '', language: 'plaintext', revision: String(st.mtimeMs), binary: true }
+    }
+
+    return {
+      path: rel,
+      content: decoded.text,
+      language: langOf(rel),
+      revision: String(st.mtimeMs),
+      // 原文件编码：保存时按同样编码写回，避免破坏
+      encoding: decoded.encoding,
+      hadBom: decoded.hadBom === true,
+    }
   })
 
   /** 写文件：支持 expectedRevision 做乐观并发。返回 { revision }。 */
@@ -167,9 +184,21 @@ export function registerFsRoutes({ method }, state) {
       }
     }
     await mkdir(dirname(abs), { recursive: true })
-    await writeFile(abs, content, 'utf-8')
+    // 按文件原有编码写回，避免把 UTF-16 文件改存成 UTF-8 破坏它
+    const encoding = typeof body?.encoding === 'string' && body.encoding !== '' ? body.encoding : 'utf8'
+    const hadBom = body?.hadBom === true
+    if (encoding === 'gbk') {
+      throw httpError(400, '该文件是 GBK 编码，暂不支持保存以免损坏内容（可用外部编辑器修改）', 'ENCODING_UNSUPPORTED')
+    }
+    await writeFile(abs, encodeTextFile(content, encoding, hadBom))
     const st = await stat(abs)
-    return { path: rel, revision: String(st.mtimeMs), size: st.size, bytes: Buffer.byteLength(content) }
+    return {
+      path: rel,
+      revision: String(st.mtimeMs),
+      size: st.size,
+      bytes: Buffer.byteLength(content),
+      encoding,
+    }
   })
 
   method('fs.stat', async (body) => {
@@ -365,6 +394,87 @@ export function registerFsRoutes({ method }, state) {
     }
     return { replacedFiles }
   })
+}
+
+/**
+ * 按 BOM / 内容特征识别文本编码并解码。
+ *
+ * 支持：UTF-8（含 BOM）、UTF-16 LE/BE（含 BOM）、UTF-16 无 BOM 启发式、GBK 兜底。
+ * 判断为二进制时返回 { binary: true }。
+ */
+function decodeTextFile(buf) {
+  if (buf.length === 0) return { text: '', encoding: 'utf8', hadBom: false }
+
+  // UTF-8 BOM: EF BB BF
+  if (buf.length >= 3 && buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF) {
+    return { text: buf.subarray(3).toString('utf-8'), encoding: 'utf8', hadBom: true }
+  }
+  // UTF-16 LE BOM: FF FE
+  if (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE) {
+    return { text: buf.subarray(2).toString('utf16le'), encoding: 'utf16le', hadBom: true }
+  }
+  // UTF-16 BE BOM: FE FF
+  if (buf.length >= 2 && buf[0] === 0xFE && buf[1] === 0xFF) {
+    const swapped = Buffer.from(buf.subarray(2))
+    if (swapped.length % 2 === 1) return { binary: true }
+    swapped.swap16()
+    return { text: swapped.toString('utf16le'), encoding: 'utf16be', hadBom: true }
+  }
+
+  // 无 BOM：用 NUL 分布判断 UTF-16
+  const sample = buf.subarray(0, Math.min(buf.length, 4096))
+  let evenZero = 0
+  let oddZero = 0
+  for (let i = 0; i < sample.length; i += 1) {
+    if (sample[i] === 0) {
+      if (i % 2 === 0) evenZero += 1
+      else oddZero += 1
+    }
+  }
+  const half = Math.max(1, Math.floor(sample.length / 2))
+  if (oddZero > half * 0.6 && evenZero < half * 0.1) {
+    return { text: buf.toString('utf16le'), encoding: 'utf16le', hadBom: false }
+  }
+  if (evenZero > half * 0.6 && oddZero < half * 0.1) {
+    const swapped = Buffer.from(buf)
+    if (swapped.length % 2 === 1) return { binary: true }
+    swapped.swap16()
+    return { text: swapped.toString('utf16le'), encoding: 'utf16be', hadBom: false }
+  }
+
+  const utf8 = buf.toString('utf-8')
+  const replacement = (utf8.match(/\uFFFD/g) ?? []).length
+
+  // 有 NUL 且不是 UTF-16 → 二进制
+  if (sample.includes(0) && replacement > sample.length * 0.1) return { binary: true }
+
+  // 非法 UTF-8 序列太多 → 试 GBK
+  if (replacement >= buf.length * 0.05) {
+    try {
+      const gbk = new TextDecoder('gbk', { fatal: false }).decode(buf)
+      if (gbk !== '' && !gbk.includes('\uFFFD')) return { text: gbk, encoding: 'gbk', hadBom: false }
+    } catch { /* 环境不支持 gbk */ }
+    return { binary: true }
+  }
+  return { text: utf8, encoding: 'utf8', hadBom: false }
+}
+
+/** 把文本按指定编码编回字节（保存时保持原编码，避免破坏文件）。 */
+function encodeTextFile(text, encoding, hadBom) {
+  const enc = typeof encoding === 'string' ? encoding : 'utf8'
+  const str = String(text)
+  if (enc === 'utf16le') {
+    const body = Buffer.from(str, 'utf16le')
+    return hadBom === true ? Buffer.concat([Buffer.from([0xFF, 0xFE]), body]) : body
+  }
+  if (enc === 'utf16be') {
+    const body = Buffer.from(str, 'utf16le')
+    body.swap16()
+    return hadBom === true ? Buffer.concat([Buffer.from([0xFE, 0xFF]), body]) : body
+  }
+  // gbk 没有内置编码器，退化为 utf8 并在上层提示
+  const body = Buffer.from(str, 'utf-8')
+  return hadBom === true ? Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), body]) : body
 }
 
 /** 递归搜索工作区文本文件。fs.search 与 fs.replace 共用。 */
