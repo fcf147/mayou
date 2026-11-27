@@ -19878,42 +19878,85 @@ class SshSession {
 }
 
 // src/routes-rest.js
-function readModelName(state) {
+function listModels(state) {
   const raw = state.embeddedConfig;
-  if (typeof raw !== "string" || raw.trim() === "")
-    return "default";
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { current: "default", models: [] };
+  }
   try {
     const cfg = JSON.parse(raw);
     const modelId = typeof cfg.model === "string" ? cfg.model : "";
-    const bare = modelId.includes("/") ? modelId.slice(modelId.indexOf("/") + 1) : modelId;
+    const models = [];
     const providers = cfg.providers !== null && typeof cfg.providers === "object" ? cfg.providers : {};
-    for (const entry of Object.values(providers)) {
-      const models = entry?.models;
-      if (models === null || typeof models !== "object")
+    for (const [providerKey, entry] of Object.entries(providers)) {
+      const entries = entry?.models;
+      if (entries === null || typeof entries !== "object")
         continue;
-      for (const [key, info] of Object.entries(models)) {
-        if (key === bare || key === modelId || `${modelId}`.endsWith(key)) {
-          if (typeof info?.name === "string" && info.name !== "")
-            return info.name;
-        }
+      for (const [key, info] of Object.entries(entries)) {
+        models.push({
+          id: `${providerKey}/${key}`,
+          name: typeof info?.name === "string" && info.name !== "" ? info.name : key,
+          provider: providerKey
+        });
       }
     }
-    if (bare !== "")
-      return bare;
-    return "default";
+    if (models.length === 0 && modelId !== "") {
+      models.push({ id: modelId, name: modelId, provider: "" });
+    }
+    const current = typeof state.currentModel === "string" && state.currentModel !== "" ? state.currentModel : modelId;
+    const matched = models.find((m) => m.id === current);
+    return {
+      current,
+      currentName: matched?.name ?? (models[0]?.name ?? "default"),
+      models
+    };
   } catch {
-    return "default";
+    return { current: "default", models: [] };
+  }
+}
+function withSelectedModel(state) {
+  const raw = state.embeddedConfig;
+  const selected = state.currentModel;
+  if (typeof selected !== "string" || selected === "")
+    return raw;
+  if (typeof raw !== "string" || raw === "")
+    return raw;
+  try {
+    const cfg = JSON.parse(raw);
+    if (cfg.model === selected)
+      return raw;
+    cfg.model = selected;
+    if (typeof cfg.small_model === "string")
+      cfg.small_model = selected;
+    return JSON.stringify(cfg, null, 2);
+  } catch {
+    return raw;
   }
 }
 function registerChatRoutes(api, state, bridge) {
   const { method, stream } = api;
   method("chat.info", async () => {
     const found = bridge.findOpencodeBin();
+    const info = listModels(state);
     return {
       provider: "",
-      model: readModelName(state),
+      model: info.currentName,
+      modelId: info.current,
+      models: info.models,
       ready: found !== null
     };
+  });
+  method("chat.setModel", async (body) => {
+    const modelId = typeof body?.modelId === "string" ? body.modelId : "";
+    if (modelId === "")
+      throw httpError2(400, "缺少 modelId", "BAD_INPUT");
+    const info = listModels(state);
+    const found = info.models.find((m) => m.id === modelId);
+    if (found === undefined) {
+      throw httpError2(404, "配置里没有这个模型：" + modelId, "NO_MODEL");
+    }
+    state.currentModel = modelId;
+    return { current: found.id, name: found.name };
   });
   stream("chat.stream", async (body, { send, close }) => {
     const found = bridge.findOpencodeBin();
@@ -19944,7 +19987,7 @@ ${ctxSel.content}
         prefixArgs: found.prefixArgs ?? [],
         cwd: state.root,
         prompt: prefix + prompt,
-        embeddedConfig: state.embeddedConfig,
+        embeddedConfig: withSelectedModel(state),
         onFrame: (frame) => {
           if (frame.type === "thinking")
             send({ type: "thinking" });
@@ -20602,29 +20645,59 @@ function registerCoreRoutes(api, state) {
 function registerGitRoutes(api, state) {
   registerGitRoutes2(api, state);
 }
-function readModelNameFrom(state) {
+function applySelectedModel(state) {
   const raw = state?.embeddedConfig;
-  if (typeof raw !== "string" || raw.trim() === "")
-    return "default";
+  const selected = state?.currentModel;
+  if (typeof selected !== "string" || selected === "")
+    return raw;
+  if (typeof raw !== "string" || raw === "")
+    return raw;
+  try {
+    const cfg = JSON.parse(raw);
+    if (cfg.model === selected)
+      return raw;
+    cfg.model = selected;
+    if (typeof cfg.small_model === "string")
+      cfg.small_model = selected;
+    return JSON.stringify(cfg, null, 2);
+  } catch {
+    return raw;
+  }
+}
+function describeModels(state) {
+  const raw = state?.embeddedConfig;
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { current: "default", currentName: "default", models: [] };
+  }
   try {
     const cfg = JSON.parse(raw);
     const modelId = typeof cfg.model === "string" ? cfg.model : "";
-    const bare = modelId.includes("/") ? modelId.slice(modelId.indexOf("/") + 1) : modelId;
+    const models = [];
     const providers = cfg.providers !== null && typeof cfg.providers === "object" ? cfg.providers : {};
-    for (const entry of Object.values(providers)) {
-      const models = entry?.models;
-      if (models === null || typeof models !== "object")
+    for (const [providerKey, entry] of Object.entries(providers)) {
+      const entries = entry?.models;
+      if (entries === null || typeof entries !== "object")
         continue;
-      for (const [key, info] of Object.entries(models)) {
-        if (key === bare || key === modelId || String(modelId).endsWith(key)) {
-          if (typeof info?.name === "string" && info.name !== "")
-            return info.name;
-        }
+      for (const [key, info] of Object.entries(entries)) {
+        models.push({
+          id: `${providerKey}/${key}`,
+          name: typeof info?.name === "string" && info.name !== "" ? info.name : key,
+          provider: providerKey
+        });
       }
     }
-    return bare !== "" ? bare : "default";
+    if (models.length === 0 && modelId !== "") {
+      models.push({ id: modelId, name: modelId, provider: "" });
+    }
+    const current = typeof state.currentModel === "string" && state.currentModel !== "" ? state.currentModel : modelId;
+    const matched = models.find((m) => m.id === current);
+    return {
+      current,
+      currentName: matched?.name ?? (models[0]?.name ?? "default"),
+      models
+    };
   } catch {
-    return "default";
+    return { current: "default", currentName: "default", models: [] };
   }
 }
 function registerOpencodeRoutes(api, state, bridge) {
@@ -20632,11 +20705,25 @@ function registerOpencodeRoutes(api, state, bridge) {
   registerChatRoutes(api, state, bridge);
   method("opencode.info", async () => {
     const found = bridge.findOpencodeBin();
+    const info = describeModels(state);
     return {
       ready: found !== null,
       provider: "",
-      model: readModelNameFrom(state)
+      model: info.currentName,
+      modelId: info.current,
+      models: info.models
     };
+  });
+  method("chat.setModel", async (body) => {
+    const modelId = typeof body?.modelId === "string" ? body.modelId : "";
+    if (modelId === "")
+      throw new Error("缺少 modelId");
+    const info = describeModels(state);
+    const found = info.models.find((m) => m.id === modelId);
+    if (found === undefined)
+      throw new Error("配置里没有这个模型：" + modelId);
+    state.currentModel = modelId;
+    return { current: found.id, name: found.name };
   });
   method("opencode.permission", async (body) => {
     const id = Number(body?.requestId);
@@ -20679,7 +20766,7 @@ ${ctxSel.content}
         cwd: typeof ctxSel.root === "string" && ctxSel.root !== "" ? ctxSel.root : state.root,
         prompt: `${prefix}${prompt}`,
         signal,
-        embeddedConfig: state.embeddedConfig,
+        embeddedConfig: applySelectedModel(state),
         onFrame: (frame) => send(frame),
         onPermission: (req) => new Promise((resolveDecision) => {
           const requestId = req.id;

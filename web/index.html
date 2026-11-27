@@ -85,6 +85,33 @@
     opacity: .72;
     max-width: 118px;
   }
+
+  /* 模型标签做成可点击的下拉按钮 */
+  button.gufa-chat-model {
+    display: inline-flex !important;
+    align-items: center;
+    height: 20px;
+    cursor: pointer !important;
+    background: transparent;
+    font-family: inherit;
+    transition: border-color .12s, background .12s;
+  }
+  button.gufa-chat-model:hover:not(:disabled) {
+    border-color: var(--gufa-accent) !important;
+    background: color-mix(in srgb, var(--gufa-accent) 10%, transparent) !important;
+  }
+  button.gufa-chat-model:disabled { cursor: default !important; opacity: .6; }
+  button.gufa-chat-model::after {
+    content: '';
+    width: 0; height: 0;
+    margin-left: 5px;
+    border-left: 3.5px solid transparent;
+    border-right: 3.5px solid transparent;
+    border-top: 4px solid currentColor;
+    opacity: .6;
+  }
+  .gufa-model-menu { position: absolute; background: var(--gufa-layer2); border: 1px solid var(--gufa-border-strong);
+    border-radius: 8px; padding: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.45); }
 </style>
 </head>
 <body data-ds-dark-theme="1">

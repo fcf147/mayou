@@ -7216,6 +7216,21 @@ G.ChatPanel = function ChatPanel(props) {
   const [info, setInfo] = useState({ provider: '', model: '', ready: false })
   const [infoError, setInfoError] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
+  // 模型切换菜单（点击模型名展开）
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+
+  /* 点击别处 / 按 Esc 关闭模型菜单 */
+  useEffect(() => {
+    if (modelMenuOpen !== true) return undefined
+    const close = () => setModelMenuOpen(false)
+    const onKey = (e) => { if (e.key === 'Escape') setModelMenuOpen(false) }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [modelMenuOpen])
   const [attachFile, setAttachFile] = useState(true)
   const [attachSelection, setAttachSelection] = useState(true)
 
@@ -7246,7 +7261,8 @@ G.ChatPanel = function ChatPanel(props) {
             // 界面只展示模型名，不显示后端品牌 / 可执行文件路径
             const model = value !== null && typeof value === 'object' && typeof value.model === 'string' ? value.model : ''
             const provider = value !== null && typeof value === 'object' && typeof value.provider === 'string' ? value.provider : ''
-            setInfo({ provider, model, ready: value?.ready === true })
+            const models = value !== null && typeof value === 'object' && Array.isArray(value.models) ? value.models : []
+            setInfo({ provider, model, models, ready: value?.ready === true })
           } else {
             setInfo({
               provider: value !== null && typeof value === 'object' && typeof value.provider === 'string' ? value.provider : '',
@@ -7724,7 +7740,49 @@ G.ChatPanel = function ChatPanel(props) {
         { className: 'gufa-panel-head gufa-chat-head' },
         h(G.Icon, { name: 'sparkles', size: 13 }),
         h('span', { className: 'gufa-panel-head-title' }, t('chat.title')),
-        h('span', { className: 'gufa-chat-model', title: modelTitle, 'data-warn': info.ready ? undefined : '' }, modelText),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'gufa-chat-model',
+            title: `${t('chat.model')}：${modelText}（点击切换）`,
+            'data-warn': info.ready ? undefined : '',
+            disabled: !Array.isArray(info.models) || info.models.length === 0,
+            onClick: () => setModelMenuOpen((v) => !v),
+          },
+          modelText,
+        ),
+        modelMenuOpen === true
+          ? h(
+              'div',
+              {
+                className: 'gufa-branch-menu gufa-model-menu',
+                onMouseDown: (event) => event.stopPropagation(),
+                style: { position: 'absolute', top: 32, right: 8, zIndex: 60, minWidth: 210, maxHeight: 300, overflowY: 'auto' },
+              },
+              ...(Array.isArray(info.models) ? info.models : []).map((m) =>
+                h(
+                  G.MenuItem,
+                  {
+                    key: m.id,
+                    icon: m.name === info.model ? 'check' : 'sparkles',
+                    label: m.name,
+                    onClick: () => {
+                      setModelMenuOpen(false)
+                      void (async () => {
+                        try {
+                          await G.api('chat.setModel', { modelId: m.id })
+                          setInfo((cur) => ({ ...cur, model: m.name }))
+                        } catch (error) {
+                          G.refToast?.('切换模型失败：' + G.errorText(error), 'err')
+                        }
+                      })()
+                    },
+                  },
+                ),
+              ),
+            )
+          : null,
         h(
           G.IconButton,
           { title: t('chat.history'), onClick: () => setHistoryOpen((value) => !value) },

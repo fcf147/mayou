@@ -111,27 +111,67 @@ export function registerGitRoutes(api, state) {
 
 /* ── 模型显示名 ────────────────────────────────────────────────────────── */
 
+/** 把用户选中的模型写进配置文本。 */
+function applySelectedModel(state) {
+  const raw = state?.embeddedConfig
+  const selected = state?.currentModel
+  if (typeof selected !== 'string' || selected === '') return raw
+  if (typeof raw !== 'string' || raw === '') return raw
+  try {
+    const cfg = JSON.parse(raw)
+    if (cfg.model === selected) return raw
+    cfg.model = selected
+    if (typeof cfg.small_model === 'string') cfg.small_model = selected
+    return JSON.stringify(cfg, null, 2)
+  } catch {
+    return raw
+  }
+}
+
 /** 从内嵌配置里取出模型显示名（界面只展示模型，不暴露后端品牌）。 */
 function readModelNameFrom(state) {
+  return describeModels(state).currentName
+}
+
+/**
+ * 解析配置里所有可用模型。
+ * 返回 { current, currentName, models: [{ id, name, provider }] }
+ */
+function describeModels(state) {
   const raw = state?.embeddedConfig
-  if (typeof raw !== 'string' || raw.trim() === '') return 'default'
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return { current: 'default', currentName: 'default', models: [] }
+  }
   try {
     const cfg = JSON.parse(raw)
     const modelId = typeof cfg.model === 'string' ? cfg.model : ''
-    const bare = modelId.includes('/') ? modelId.slice(modelId.indexOf('/') + 1) : modelId
+    const models = []
     const providers = cfg.providers !== null && typeof cfg.providers === 'object' ? cfg.providers : {}
-    for (const entry of Object.values(providers)) {
-      const models = entry?.models
-      if (models === null || typeof models !== 'object') continue
-      for (const [key, info] of Object.entries(models)) {
-        if (key === bare || key === modelId || String(modelId).endsWith(key)) {
-          if (typeof info?.name === 'string' && info.name !== '') return info.name
-        }
+    for (const [providerKey, entry] of Object.entries(providers)) {
+      const entries = entry?.models
+      if (entries === null || typeof entries !== 'object') continue
+      for (const [key, info] of Object.entries(entries)) {
+        models.push({
+          id: `${providerKey}/${key}`,
+          name: typeof info?.name === 'string' && info.name !== '' ? info.name : key,
+          provider: providerKey,
+        })
       }
     }
-    return bare !== '' ? bare : 'default'
+    if (models.length === 0 && modelId !== '') {
+      models.push({ id: modelId, name: modelId, provider: '' })
+    }
+    const current = typeof state.currentModel === 'string' && state.currentModel !== ''
+      ? state.currentModel
+      : modelId
+    const matched = models.find((m) => m.id === current)
+    return {
+      current,
+      currentName: matched?.name ?? (models[0]?.name ?? 'default'),
+      models,
+    }
   } catch {
-    return 'default'
+    return { current: 'default', currentName: 'default', models: [] }
   }
 }
 
@@ -144,12 +184,26 @@ export function registerOpencodeRoutes(api, state, bridge) {
   registerChatRoutes(api, state, bridge)
   method('opencode.info', async () => {
     const found = bridge.findOpencodeBin()
-    // 界面读 model 显示模型名；provider 留空避免露出后端品牌；bin 不再返回给界面
+    // 界面读 model 显示模型名；provider 留空避免露出后端品牌
+    const info = describeModels(state)
     return {
       ready: found !== null,
       provider: '',
-      model: readModelNameFrom(state),
+      model: info.currentName,
+      modelId: info.current,
+      models: info.models,
     }
+  })
+
+  /** 切换模型（运行时内存）。 */
+  method('chat.setModel', async (body) => {
+    const modelId = typeof body?.modelId === 'string' ? body.modelId : ''
+    if (modelId === '') throw new Error('缺少 modelId')
+    const info = describeModels(state)
+    const found = info.models.find((m) => m.id === modelId)
+    if (found === undefined) throw new Error('配置里没有这个模型：' + modelId)
+    state.currentModel = modelId
+    return { current: found.id, name: found.name }
   })
 
   method('opencode.permission', async (body) => {
@@ -194,7 +248,7 @@ export function registerOpencodeRoutes(api, state, bridge) {
         cwd: typeof ctxSel.root === 'string' && ctxSel.root !== '' ? ctxSel.root : state.root,
         prompt: `${prefix}${prompt}`,
         signal,
-        embeddedConfig: state.embeddedConfig,
+        embeddedConfig: applySelectedModel(state),
         onFrame: (frame) => send(frame),
         onPermission: (req) => new Promise((resolveDecision) => {
           const requestId = req.id

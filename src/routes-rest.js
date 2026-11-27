@@ -12,6 +12,69 @@ import { homedir } from 'node:os'
 import { toNativePath } from './routes-fs.js'
 import { SshSession } from './ssh.js'
 
+/**
+ * 从内嵌配置里解析出「可用模型清单」。
+ * 返回 { current, models: [{ id, name, provider }] }
+ */
+function listModels(state) {
+  const raw = state.embeddedConfig
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return { current: 'default', models: [] }
+  }
+  try {
+    const cfg = JSON.parse(raw)
+    const modelId = typeof cfg.model === 'string' ? cfg.model : ''
+    const models = []
+    const providers = cfg.providers !== null && typeof cfg.providers === 'object' ? cfg.providers : {}
+    for (const [providerKey, entry] of Object.entries(providers)) {
+      const entries = entry?.models
+      if (entries === null || typeof entries !== 'object') continue
+      for (const [key, info] of Object.entries(entries)) {
+        models.push({
+          // 完整 id 形如 kilo/kilo-auto/free
+          id: `${providerKey}/${key}`,
+          name: typeof info?.name === 'string' && info.name !== '' ? info.name : key,
+          provider: providerKey,
+        })
+      }
+    }
+    // 兜底：配置里只有 model 没列 models 时，至少给出当前这一个
+    if (models.length === 0 && modelId !== '') {
+      models.push({ id: modelId, name: modelId, provider: '' })
+    }
+    // 当前模型：优先用运行时覆盖值
+    const current = typeof state.currentModel === 'string' && state.currentModel !== ''
+      ? state.currentModel
+      : modelId
+    const matched = models.find((m) => m.id === current)
+    return {
+      current,
+      currentName: matched?.name ?? (models[0]?.name ?? 'default'),
+      models,
+    }
+  } catch {
+    return { current: 'default', models: [] }
+  }
+}
+
+/** 把用户选中的模型写进配置文本，供后端启动时使用。 */
+function withSelectedModel(state) {
+  const raw = state.embeddedConfig
+  const selected = state.currentModel
+  if (typeof selected !== 'string' || selected === '') return raw
+  if (typeof raw !== 'string' || raw === '') return raw
+  try {
+    const cfg = JSON.parse(raw)
+    if (cfg.model === selected) return raw
+    cfg.model = selected
+    // 小模型跟随主模型，避免用的是另一套未配置的
+    if (typeof cfg.small_model === 'string') cfg.small_model = selected
+    return JSON.stringify(cfg, null, 2)
+  } catch {
+    return raw
+  }
+}
+
 /* ── chat：把 G.stream('chat.stream') 接到 opencode 后端 ────────────────── */
 
 /**
@@ -52,13 +115,31 @@ export function registerChatRoutes(api, state, bridge) {
   /** G.api('chat.info') → { provider, model, ready } */
   method('chat.info', async () => {
     const found = bridge.findOpencodeBin()
+    const info = listModels(state)
     return {
       // provider 留空：界面上不显示后端品牌名
       provider: '',
-      // model 显示真实模型名，而不是二进制路径
-      model: readModelName(state),
+      model: info.currentName,
+      modelId: info.current,
+      models: info.models,
       ready: found !== null,
     }
+  })
+
+  /**
+   * 切换模型：只改运行时内存（不写盘，避免污染安装目录）。
+   * body: { modelId }  → 影响后续 chat.stream 的 model 选择
+   */
+  method('chat.setModel', async (body) => {
+    const modelId = typeof body?.modelId === 'string' ? body.modelId : ''
+    if (modelId === '') throw httpError(400, '缺少 modelId', 'BAD_INPUT')
+    const info = listModels(state)
+    const found = info.models.find((m) => m.id === modelId)
+    if (found === undefined) {
+      throw httpError(404, '配置里没有这个模型：' + modelId, 'NO_MODEL')
+    }
+    state.currentModel = modelId
+    return { current: found.id, name: found.name }
   })
 
   /**
@@ -95,7 +176,8 @@ export function registerChatRoutes(api, state, bridge) {
         prefixArgs: found.prefixArgs ?? [],
         cwd: state.root,
         prompt: prefix + prompt,
-        embeddedConfig: state.embeddedConfig,
+        // 若用户切换过模型，把 model 字段改写后再交给后端
+        embeddedConfig: withSelectedModel(state),
         onFrame: (frame) => {
           if (frame.type === 'thinking') send({ type: 'thinking' })
           else if (frame.type === 'delta') send({ type: 'delta', text: frame.text })
