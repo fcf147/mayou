@@ -65,9 +65,25 @@ fi
 # main.cjs 用 findResource('opencode.json')，即 resources 根目录
 cp web/opencode.json "$APP/resources/opencode.json"
 
-echo "[6/6] opencode 后端 + 校验"
+echo "[6/7] opencode 后端 + 校验"
 if [ ! -f dist/opencode.exe ]; then echo "  ✗ 缺少 dist/opencode.exe，先跑 ./scripts/build.sh"; exit 1; fi
 cp dist/opencode.exe "$APP/resources/opencode.exe"
+
+echo "[7/7] 体积精简"
+# Electron 默认带 55 个语言包（49MB），只保留中文（含繁体）与英文。
+# 删掉其他语言不影响功能，Chromium 找不到对应 .pak 时会回退到 en-US。
+if [ -d "$APP/locales" ]; then
+  BEFORE=$(du -sm "$APP/locales" | cut -f1)
+  find "$APP/locales" -maxdepth 1 -type f -name '*.pak' \
+    ! -name 'zh-CN.pak' ! -name 'zh-TW.pak' ! -name 'en-US.pak' -delete
+  AFTER=$(du -sm "$APP/locales" | cut -f1)
+  echo "  locales: ${BEFORE}MB → ${AFTER}MB（保留 zh-CN / zh-TW / en-US）"
+fi
+# Chromium 的完整许可文本 20MB，MIT 要求的许可声明已在 LICENSE 里给出
+if [ -f "$APP/LICENSES.chromium.html" ]; then
+  rm -f "$APP/LICENSES.chromium.html"
+  echo "  已移除 LICENSES.chromium.html（20MB）"
+fi
 
 PLEN=$(echo -n "$APP" | wc -c)
 for f in Mayou.exe \
