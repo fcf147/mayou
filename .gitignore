@@ -1,23 +1,22 @@
+# ── 依赖 ──
 node_modules/
-dist/*.exe
-.codebuddy-home/
-*.log
 
-# 本机 CLI 路径配置（不提交）
+# ── 构建产物（大文件，绝不提交；用 scripts/release.sh 重建）──
+build-out/
+dist-desktop/
+dist/opencode.exe
+dist/ocbuild/
+dist/ocbuild2/
+*.exe
+.tmptest/
+
+# ── 本机配置（含绝对路径，不提交）──
+.codebuddy-home/
 .codebuddy-opencode.json
 dist/.codebuddy-opencode.json
 
-# 打包产物（大文件，不提交；用 scripts/build-desktop.sh 重建）
-dist-desktop/*.exe
-dist-desktop/win-unpacked/
-dist-desktop/CodeBuddy-win/
-dist-desktop/*.log
-dist-desktop/iexpress.sed
-app/node_modules/
-
-
-# 构建产物（大文件，绝不提交）
-build-out/
-dist-desktop/
-*.exe
-.tmptest/
+# ── 日志与临时文件 ──
+*.log
+*.tmp
+.tmp-*
+tmp/

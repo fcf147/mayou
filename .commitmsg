@@ -1,0 +1,82 @@
+chore: 清理项目过程文件，11GB 降到 1GB
+
+清掉历次调试和已废弃方案留下的产物，只保留当前构建链路需要的东西。
+
+=== 删除的过期打包输出（约 7.5GB）===
+
+dist-desktop/（6.7GB，整个目录）
+  历次验证 Electron 打包时留下的产物：CodeBuddy-win、bisect、diag、
+  dshtest、hello-test、etest、ver-test、test-window、win-unpacked
+  以及 e.txt / o.txt / ver.txt / verr.txt 等调试输出。
+  这些是旧的「两个 exe」方案和早期 Electron 试验的残留，
+  已被 build-out/ 完全取代。
+
+build-out/ 根目录散落的副本（约 900MB）
+  CodeBuddy-portable.exe（旧品牌）、Mayou.exe、chrome_*.pak、
+  d3dcompiler_47.dll、icudtl.dat、resources/、locales/ 等，
+  都是 build-out/Mayou/ 的子目录副本，只保留：
+    build-out/Mayou/                 当前构建
+    build-out/Mayou-1.0.0-setup.exe  安装包
+
+dist/codebuddy.exe（119MB）
+  旧双 exe 方案的前端产物，该方案已废弃。
+
+=== 删除的无用依赖（约 375MB）===
+
+app/node_modules/（386MB）
+  整个目录。Electron 由 exe 内置，react/react-dom 已打包进
+  web/vendor/react-bundle.js，main.cjs 只 require('electron')，
+  运行时不需要任何 node_modules。
+
+node_modules/electron + react + react-dom（约 378MB）
+  同上，构建时用不到。保留 ssh2（12MB）——它会被 bundle 进
+  helpers.cjs，是真实的构建依赖。
+
+=== 删除的过期脚本 ===
+
+src/electron-main.cjs      旧启动器入口，配套的 start-electron.sh 已删
+src/electron-entry.js      旧方案入口
+src/index.js               旧双 exe 方案入口
+scripts/7zSD.sfx           7zSD 路线的模块，该路线已放弃
+scripts/sfx-launcher.bat   7zSD 路线用的启动器
+scripts/regress-api.mjs    早期接口回归脚本，已被 audit-*.mjs 取代
+scripts/test-ssh-server.mjs   一次性 SSH 测试
+scripts/test-standalone-host.mjs  一次性宿主测试
+scripts/verify-electron-boot.mjs  一次性启动验证
+scripts/audit-fields.mjs   已被 audit-live.mjs 覆盖
+start-electron.sh          根目录散落的旧启动脚本
+
+=== 删除的测试残留 ===
+
+__audit_tmp__/  审计脚本产生的临时工作区
+assets/         空目录
+dist/ocbuild2/  编译临时目录
+dist/web/       旧方案的复制产物
+
+=== 修正 ==
+
+scripts/build.sh
+  原来仍在构建已废弃的双 exe（dist/codebuddy.exe），
+  改为只产出 dist/opencode.exe，并加校验。
+
+.gitignore
+  重新整理分类：依赖 / 构建产物 / 本机配置 / 日志临时文件。
+  补充 dist/ocbuild/、dist/ocbuild2/、*.tmp、.tmp-*、tmp/ 等规则。
+
+README.md
+  目录结构一节补充 scripts/ 下各脚本的用途说明。
+
+=== 结果 ===
+
+清理前约 11GB，清理后 1003MB（降 91%）：
+  build-out/     719MB  当前构建 + 安装包
+  dist/          240MB  仅 opencode.exe
+  vendor/         15MB  Monaco + xterm
+  node_modules/   12MB  仅 ssh2
+  web/           2.0MB
+  app/           796KB
+  src/           180KB
+  scripts/        80KB
+
+清理后验证：bun build src/helpers-entry.js 正常打包 42 个模块，
+0.78MB，构建链路完好。

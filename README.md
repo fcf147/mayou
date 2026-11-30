@@ -106,9 +106,16 @@ app/          Electron 主进程（main.cjs / preload.cjs / helpers.cjs）
 src/          后端（HTTP + SSE 服务、路由、opencode 桥接、SSH、文件/Git 操作）
 web/          前端（index.html 主题与样式 + client.js 全部组件）
 vendor/       Monaco 与 xterm 静态资源
-scripts/      构建与审计脚本
 build/        图标产物
-dist/         opencode 后端可执行文件
+dist/         opencode 后端可执行文件（由 build.sh 生成）
+scripts/      构建、打包、审计脚本
+  build.sh              编译 opencode 运行时
+  build-desktop.sh      组装桌面版目录
+  make-sfx.mjs          打自解压安装包
+  setup.ps1             安装/卸载核心逻辑（随包分发）
+  安装.bat / 卸载.bat   用户双击的入口（随包分发）
+  release.sh            一条命令出包
+  audit-*.mjs           接口/运行时/设置自检
 ```
 
 ### 自检脚本
