@@ -1,165 +1,139 @@
-# 古法编程 · opencode 独立版
+# 码友 · Mayou
 
-把 [dsh-gufa-code](https://github.com/liujiangnanchenjbguo/dsh-gufa-code) 的 IDE 前端
-（Monaco 编辑器 / 文件树 / Git / 搜索 / SSH / 终端）与 opencode 后端打包成**可独立运行的程序**，
-不依赖 DeepSeek Harness。
+一个自带 AI 助手的代码编辑器。把 [opencode](https://opencode.ai) 的 AI 能力与
+Monaco 编辑器、文件树、Git、终端、SSH 打包成一个**双击即用的桌面程序**，
+不依赖任何外部运行时。
 
-> 上游 MIT，版权归 Jeff nan。本项目只做封装与增量。
+> 界面源自 [dsh-gufa-code](https://github.com/liujiangnanchenjbguo/dsh-gufa-code)（MIT，版权归原作者）。
+> 本项目在此之上做了独立化改造：自带后端、去插件依赖、重做输入区与设置页。
 
-## 正式发布包：单一 exe 原生桌面版 ⭐
+## 快速开始
+
+```
+1. 解压到短路径（例如 D:\Mayou）
+2. 双击 Mayou.exe
+3. 左上角「选择工作区」→ 选一个代码目录
+4. 开始用
+```
+
+**不需要**安装 Node.js、bun、Python 或任何运行时。
+
+> ⚠️ **路径必须短**：完整路径超过约 60 个字符时，Chromium 会直接崩溃且不产生日志。
+> 推荐 `D:\Mayou`，不要放在深层目录或很长的中文路径下。
+
+## 功能
+
+| 模块 | 说明 |
+|---|---|
+| 编辑器 | Monaco（VS Code 同款内核），多标签、语法高亮、格式化、跳转定义 |
+| AI 助手 | 右侧面板，流式输出，多轮对话，历史记录可切换 |
+| 文件树 | 浏览、新建、重命名、删除、搜索、右键加入对话 |
+| 搜索 | 全工作区文本搜索与替换 |
+| Git | 状态、暂存、提交、分支、差异查看 |
+| 终端 | 内置 xterm，真实 shell |
+| SSH | 内置 ssh2 客户端，密码/密钥登录，SFTP 文件管理 |
+| 设置 | 8 个分组，改动即时生效并持久化 |
+
+### 快捷操作
+
+- 文件树里右键文件 →「添加到对话」
+- 编辑器里选中文本 → 右键 →「添加到对话」
+- 对话输入框左下「+」→「添加上下文」→ 搜索文件名，插入 `@路径`
+
+## AI 通道配置
+
+首次启动默认使用 **opencode 免费通道**，无需注册即可对话（有频率限制）。
+
+要接自己的通道：**设置 → AI**，支持 15 个预设服务商（OpenAI / Anthropic / DeepSeek /
+Google / Moonshot / 智谱 / MiniMax 等），也可以添加完全自定义的 OpenAI 兼容通道。
+
+上下文用量按**服务商真实返回的 token 数**显示，上限取自该通道该模型的
+`context_length`；同模型不同通道上限不同，各自独立。
+
+## 快捷键
+
+默认绑定可在 **设置 → 快捷键** 里点击重新录入（聚焦后直接按组合键）。
+
+| 功能 | 默认 |
+|---|---|
+| 发送消息 | `Enter` |
+| 新建对话 | `Ctrl+N` |
+| 命令面板 | `F1` |
+| 快速打开文件 | `Ctrl+P` |
+| 格式化文档 | `Ctrl+Shift+F` |
+
+## 开发与构建
+
+### 环境要求
+
+- Node.js 20+
+- [bun](https://bun.sh)（打包主进程用）
+- Python 3 + Pillow（只在重新生成图标时需要）
+
+### 构建步骤
 
 ```sh
+# 1. 准备 opencode 后端（产出 dist/opencode.exe）
+./scripts/build.sh
+
+# 2. 生成图标（可选，仓库里已有 build/icon.ico）
+python scripts/make-icon.py
+
+# 3. 组装桌面版（产出 build-out/Mayou/）
 ./scripts/build-desktop.sh
 ```
 
-产物：**`dist-desktop/CodeBuddy-IDE-0.1.0-portable.exe`（约 175MB，单个文件）**
+把 `build-out/Mayou/` 整个目录挪到短路径即可运行。
 
-- **双击即开原生 Electron 窗口**（不是浏览器）
-- 自解压到临时目录运行，**不安装、不写注册表、不进开始菜单**
-- 前端 + 主进程代码在 `app.asar` 内，`opencode.exe` 作为内嵌资源
-- 零外部依赖：不需要 bun、不需要源码、不需要配置文件
+### 三条不可违反的约束
 
-打包工具：electron-builder 的 `portable`（NSIS）target。
-首次构建需联网下载工具链（走 npmmirror 镜像，规避 GitHub 被墙），之后可离线重建。
+这三条都是实测踩出来的，违反任意一条都会「双击完全没反应」：
 
-> ⚠️ 原生窗口的实际启动需要你在**普通桌面环境**双击验证。DSH 沙箱会注入
-> `ELECTRON_RUN_AS_NODE=1` 并拦截 GUI 进程，我无法在这里替你确认窗口画面；
-> 但主进程 bundle、asar 内容、opencode 内嵌资源都已逐一校验通过。
+1. **不要用 electron-builder 改写 exe。**
+   `rcedit` / `@electron/fuses` 处理过的 exe 在这台机器上直接崩溃，
+   退出码 `0x80000003`，且不写任何日志。
+2. **用 `resources/app` 目录模式，不要用 asar。**
+   asar 内的应用同样会崩。
+3. **发布路径不超过约 60 字符。**
 
-## 浏览器验证版（开发/调试用）
+因为不能改写 exe，`Mayou.exe` 本体显示的是 Electron 默认图标。
+桌面快捷方式「码友」已指向正确的图标文件，从快捷方式启动即可。
 
-之前的两-exe 浏览器版仍保留，用于快速验证：
+### 目录结构
+
+```
+app/          Electron 主进程（main.cjs / preload.cjs / helpers.cjs）
+src/          后端（HTTP + SSE 服务、路由、opencode 桥接、SSH、文件/Git 操作）
+web/          前端（index.html 主题与样式 + client.js 全部组件）
+vendor/       Monaco 与 xterm 静态资源
+scripts/      构建与审计脚本
+build/        图标产物
+dist/         opencode 后端可执行文件
+```
+
+### 自检脚本
 
 ```sh
-./scripts/build.sh
-# dist/codebuddy.exe（114MB）+ dist/opencode.exe（239MB），双击开系统浏览器
+node scripts/audit-api.mjs       # 前后端接口一一对应检查
+node scripts/audit-live.mjs <端口> <工作区>   # 运行时接口实测
+node scripts/audit-settings.mjs  # 设置项是否真的生效
 ```
 
-产物：
+## 日志与排障
 
-| 文件 | 大小 | 作用 |
-|---|---|---|
-| `dist/codebuddy.exe` | ~114MB | IDE 前端（HTML/React/client.js 全内嵌）+ 本地服务 + 模型配置 |
-| `dist/opencode.exe` | ~239MB | opencode ACP 运行时 |
+程序日志：`%LOCALAPPDATA%\Mayou\boot.log`
 
-**把这两个 exe 放在一起，拷到任何 Windows x64 机器，双击 `codebuddy.exe` 即可**，
-不需要 bun、不需要源码、不需要配置文件。
+启动无反应时先看这个文件；如果文件不存在，说明进程在创建窗口前就崩溃了，
+通常是发布路径过长或 exe 被改写。
 
-实测：从只含这两个 exe 的空目录启动，`opencode.info` 自动探测到旁边的
-`opencode.exe`，完整对话返回 `thinking → delta("你好呀") → done`。
+## 已知限制
 
-参数：
+- 只支持 Windows x64
+- 单窗口，不支持多开窗口
+- GBK 编码文件可以打开，但保存会被拦截（避免损坏内容），需用外部编辑器改写
+- 暂不支持技能（skills）与 MCP 集成——菜单里已标注，不会假装可用
 
-```
---port <port>      HTTP 端口，默认 8123
---root <dir>       工作区目录，默认当前目录
---headless         只起服务，不自动开浏览器
-```
+## 许可
 
-**模型配置**在构建时内嵌（从本机 `~/.config/opencode/opencode.json` 读取，
-当前为 Kilo AI 免费池）。换模型需重新构建，或在 exe 旁放 `.codebuddy-opencode.json`
-指定 CLI 路径。
-
-### 原生窗口版（Electron）
-
-需要在**普通终端**（非 DSH 沙箱内）运行：
-
-```sh
-./start-electron.sh --root <工作区>
-```
-
-窗口里直接加载 IDE，不经过外部浏览器。
-
-> 注意：DSH 沙箱会设置 `ELECTRON_RUN_AS_NODE=1`，启动脚本已 `unset`。
-> 若在沙箱内启动会失败，属环境限制，不是代码问题。
-
-## 架构
-
-```
-┌─────────────────────────────────────────────┐
-│  Electron 窗口 / 系统浏览器                  │
-│  ┌───────────────────────────────────────┐  │
-│  │ web/index.html                        │  │
-│  │  ├─ vendor/react-bundle.js  (React19) │  │
-│  │  └─ client.js  (dsh-gufa-code 前端)   │  │
-│  └───────────────────────────────────────┘  │
-└──────────────────┬──────────────────────────┘
-                   │ HTTP /api/*
-┌──────────────────▼──────────────────────────┐
-│  src/server.js  本地 API                    │
-│   project / fs / git / opencode             │
-└──────────────────┬──────────────────────────┘
-                   │ JSON-RPC over stdio (ACP)
-┌──────────────────▼──────────────────────────┐
-│  opencode 子进程                            │
-└─────────────────────────────────────────────┘
-```
-
-### 最小宿主
-
-`client.js` 原本是 DSH 插件，需要 Cordis ctx。`web/index.html` 提供一个最小兼容宿主：
-
-- 只实现 `locale` / `slots` / `layout` / `uiWorkspace`
-- 其余服务返回 `undefined`，client.js 内部有防御检查，自行降级
-- 右侧 AI 栏因为没有 DSH 会话，自动回落到内置对话，走 `opencode.stream`
-
-### 单一 exe 的沙箱适配
-
-编译后的 exe 在受限环境里不能写系统 Temp，而 opencode 启动时要写日志/状态。
-`opencode-bridge.js` 会把子进程的 HOME 指到工作区内的 `.codebuddy-home`，
-并通过 `OPENCODE_CONFIG` 显式传入模型配置，规避 HOME/XDG 推导差异。
-
-## 配置
-
-### CLI
-
-`.codebuddy-opencode.json`（放在 exe 旁或用户目录）：
-
-```json
-{
-  "bin": "bash",
-  "prefixArgs": ["<opencode CLI wrapper 绝对路径>"]
-}
-```
-
-也可用 `OPENCODE_BIN` 环境变量。
-
-### 模型
-
-opencode 的 `~/.config/opencode/opencode.json`。推荐 Kilo AI 免费池（无需凭据）：
-
-```json
-{
-  "model": "kilo/kilo-auto/free",
-  "small_model": "kilo/kilo-auto/free",
-  "providers": {
-    "kilo": {
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": { "baseURL": "https://api.kilo.ai/api/gateway" },
-      "models": { "kilo-auto/free": { "name": "Kilo Auto Free" } }
-    }
-  }
-}
-```
-
-> Kilo 免费池的 prompt 可能被上游记录，只适合非敏感任务。
-
-## 验证
-
-```sh
-node scripts/test-standalone-host.mjs    # client.js 裸宿主可挂载：14/14
-node scripts/verify-electron-boot.mjs    # 服务端与静态资源：8/8
-```
-
-端到端实测（两个 exe 从空目录运行、零配置）：
-
-```
-POST /api/opencode.stream
-data: {"type":"thinking"}
-data: {"type":"delta","text":"你好呀"}
-data: {"type":"done"}
-```
-
-浏览器实测：从空目录启动的 exe，`http://127.0.0.1:8136/` 渲染出完整 IDE，
-标题栏显示 `opencode`，右侧 AI 栏显示
-`未连接到 DSH 会话，暂用内置轻量对话` 并正确接入 opencode。
+本项目代码基于 MIT 协议发布，详见 [LICENSE](LICENSE)。
+界面部分源自 dsh-gufa-code，版权归原作者；Electron、Monaco、xterm 各自遵循其原许可。

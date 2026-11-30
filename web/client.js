@@ -8300,9 +8300,13 @@ function GufaUsagePopover(props) {
  */
 G.ChatBar = function ChatBar(props) {
   const h = G.h
-  const [pop, setPop] = useState(null) // 'add' | 'mode' | 'perm' | 'model' | 'usage'
+  const [pop, setPop] = useState(null) // 'add' | 'context' | 'mode' | 'perm' | 'model' | 'usage'
   const [mode, setMode] = useState('standard')
   const [perm, setPerm] = useState('default')
+  // 上下文文件列表：null = 还没加载
+  const [ctxFiles, setCtxFiles] = useState(null)
+  const [ctxQuery, setCtxQuery] = useState('')
+  const ctxInputRef = useRef(null)
 
   useEffect(() => {
     if (pop === null) return undefined
@@ -8328,9 +8332,44 @@ G.ChatBar = function ChatBar(props) {
 
   const ADD_ITEMS = [
     { id: 'context', label: '添加上下文', icon: 'plus' },
-    { id: 'skills', label: '技能', icon: 'zap', sub: '>' },
-    { id: 'mcp', label: 'MCP 集成', icon: 'server', sub: '>' },
+    { id: 'skills', label: '技能', icon: 'zap', sub: '>', disabled: true, note: '当前后端暂不支持' },
+    { id: 'mcp', label: 'MCP 集成', icon: 'server', sub: '>', disabled: true, note: '当前后端暂不支持' },
   ]
+
+  // 打开「添加上下文」时，递归收集工作区文件（最多 2000 个，深度 5）
+  useEffect(() => {
+    if (pop !== 'context' || ctxFiles !== null) return undefined
+    let cancelled = false
+    const out = []
+    const walk = async (rel, depth) => {
+      if (cancelled || depth > 5 || out.length > 2000) return
+      let res
+      try {
+        res = await G.api('fs.list', { path: rel })
+      } catch {
+        return
+      }
+      const entries = res?.value?.entries ?? res?.entries ?? []
+      for (const it of entries) {
+        if (cancelled || out.length > 2000) return
+        if (it.kind === 'dir') await walk(it.path, depth + 1)
+        else out.push(it.path)
+      }
+    }
+    void walk('', 0).then(() => {
+      if (!cancelled) setCtxFiles(out)
+    }).catch(() => {
+      if (!cancelled) setCtxFiles([])
+    })
+    return () => { cancelled = true }
+  }, [pop, ctxFiles])
+
+  // 浮层打开后自动聚焦搜索框
+  useEffect(() => {
+    if (pop !== 'context') return undefined
+    const timer = setTimeout(() => { try { ctxInputRef.current?.focus() } catch { /* ignore */ } }, 30)
+    return () => clearTimeout(timer)
+  }, [pop])
 
   const curMode = MODES.find((m) => m.id === mode) ?? MODES[0]
   const curPerm = PERMS.find((p) => p.id === perm) ?? PERMS[0]
@@ -8348,6 +8387,46 @@ G.ChatBar = function ChatBar(props) {
         { type: 'button', className: 'gufa-bar-btn', 'data-round': '', title: '添加上下文', onClick: toggle('add') },
         h(G.Icon, { name: 'plus', size: 14 }),
       ),
+      pop === 'context'
+        ? h(
+            'div',
+            { className: 'gufa-bar-pop', 'data-left': '', style: { minWidth: 300, padding: 8 }, onMouseDown: stop },
+            h('input', {
+              ref: ctxInputRef,
+              className: 'gufa-set-input',
+              style: { width: '100%', marginBottom: 6 },
+              placeholder: '搜索文件名加入对话…',
+              value: ctxQuery,
+              onChange: (e) => setCtxQuery(e.target.value),
+            }),
+            h(
+              'div',
+              { style: { maxHeight: 260, overflowY: 'auto' } },
+              ctxFiles === null
+                ? h('div', { className: 'gufa-set-note', style: { padding: 8 } }, '正在读取工作区文件…')
+                : ctxFiles.length === 0
+                  ? h('div', { className: 'gufa-set-note', style: { padding: 8 } }, '当前没有可用文件（先打开一个工作区）')
+                  : (ctxQuery.trim() === ''
+                      ? ctxFiles.slice(0, 60)
+                      : ctxFiles.filter((f) => f.toLowerCase().includes(ctxQuery.trim().toLowerCase())).slice(0, 60)
+                    ).map((file) => h(
+                      'button',
+                      {
+                        key: file,
+                        type: 'button',
+                        className: 'gufa-bar-item',
+                        onClick: () => {
+                          setPop(null)
+                          const ok = G.insertIntoComposer('@' + file + ' ')
+                          if (ok === false) G.refToast?.('没能插入到输入框', 'err')
+                        },
+                      },
+                      h(G.Icon, { name: 'file', size: 13 }),
+                      h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, file),
+                    )),
+            ),
+          )
+        : null,
       pop === 'add'
         ? h(
             'div',
@@ -8358,11 +8437,20 @@ G.ChatBar = function ChatBar(props) {
                 key: it.id,
                 type: 'button',
                 className: 'gufa-bar-item',
-                onClick: () => { setPop(null); props.onAddContext?.(it.id) },
+                disabled: it.disabled === true,
+                title: it.disabled === true ? (it.note ?? '') : undefined,
+                onClick: () => {
+                  if (it.disabled === true) return
+                  if (it.id === 'context') { setPop('context'); return }
+                  setPop(null)
+                  props.onAddContext?.(it.id)
+                },
               },
               h(G.Icon, { name: it.icon, size: 13 }),
               h('span', null, it.label),
-              it.sub ? h('span', { className: 'gufa-bar-item-sub' }, it.sub) : null,
+              it.disabled === true
+                ? h('span', { className: 'gufa-bar-item-sub' }, it.note ?? '')
+                : it.sub ? h('span', { className: 'gufa-bar-item-sub' }, it.sub) : null,
             )),
           )
         : null,
