@@ -20,3 +20,7 @@ dist/.codebuddy-opencode.json
 *.tmp
 .tmp-*
 tmp/
+
+# 临时文件
+.commitmsg
+__audit__.txt
