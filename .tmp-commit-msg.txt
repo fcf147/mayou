@@ -1,0 +1,43 @@
+feat: 自解压安装包 + 一键安装/卸载脚本
+
+放弃 NSIS 和 7zSD 配置版 SFX，改用「只解压的 exe + 包内安装脚本」。
+
+为什么换方案：
+- NSIS：LICENSE 是保留资源名，与 Electron 自带的 LICENSE 冲突，
+  静默模式下错误被吞掉，表现为「退出码 0 但什么都没装」
+- 7zSD.sfx：要求 config.txt 是归档第一个条目，但 7z 的 a 命令
+  总是按文件名排序写入，无法强制顺序；配置读不到就报
+  "Can not find setup.exe"
+- IExpress：142 个文件 / 558MB 会静默失败，只留一个 .DDF
+
+最终方案：
+- 用 7-Zip 基础版 7z.sfx（只解压，不需要配置，零坑）
+- 安装逻辑全部放在包内的 setup.ps1 里，用户双击安装.bat 触发
+- 压缩等级拉到 -mx=9 + LZMA2 + 128MB 字典，558MB 压到 160MB
+
+安装脚本 setup.ps1 做的事：
+  1. 复制程序到 %LOCALAPPDATA%\Programs\Mayou（免管理员）
+  2. 建桌面 + 开始菜单快捷方式（用 GetFolderPath，自动适配
+     桌面被重定向到 D:\Desktop 这类情况）
+  3. 写 HKCU 卸载注册表项，控制面板「应用和功能」可见可卸载，
+     含 EstimatedSize / NoModify / NoRepair
+  4. 把卸载脚本复制进安装目录
+卸载做的事：
+  1. 结束运行中的进程
+  2. 删快捷方式、注册表、安装目录
+  3. 明确保留 %APPDATA%\Mayou IDE 里的用户设置与会话
+
+新增文件：
+  scripts/setup.ps1      安装/卸载核心（存为 UTF-8 BOM，否则中文乱码报语法错）
+  scripts/安装.bat       安装入口
+  scripts/卸载.bat       卸载入口
+  scripts/make-sfx.mjs   打包自解压 exe
+  scripts/release.sh     一条命令出包
+
+实测（完整走通）：
+  安装 → 143 文件复制成功、桌面快捷方式指向正确、
+         开始菜单就位、注册表 DisplayName「码友 1.0.0」、
+         卸载命令指向「卸载.bat」、EstimatedSize 557MB
+  卸载 → 安装目录/快捷方式/两处注册表全部清除，用户配置保留
+
+产物：build-out/Mayou-1.0.0-setup.exe（160.5 MB）
