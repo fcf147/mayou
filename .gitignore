@@ -24,3 +24,13 @@ tmp/
 # 临时文件
 .commitmsg
 __audit__.txt
+
+# CI 调试产物
+.logs/
+.logs.zip
+.oc*.json
+.oc.zip
+.runs.json
+.run.json
+.jobs.json
+.dispatch.json
