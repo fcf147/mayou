@@ -71,6 +71,7 @@ export function stopReasonToFrame(stopReason) {
  */
 export function runOpencodePrompt(options) {
   const { bin, prefixArgs = [], cwd, prompt, onFrame, onPermission, signal, embeddedConfig } = options
+  const mcpServersArg = options.mcpServers
 
   // 单文件 exe 在某些受限环境里不能写系统 Temp / 用户目录，
   // 而 opencode 启动时要写日志和状态。把它的 HOME 指到工作区内，彻底避开。
@@ -210,7 +211,9 @@ export function runOpencodePrompt(options) {
         clientCapabilities: {},
         clientInfo: { name: 'dsh-gufa-code', version: '1.0.0' },
       })
-      const created = await request('session/new', { cwd, mcpServers: [] })
+      // 把用户配置的 MCP 服务器传给 opencode（ACP session/new 的 mcpServers 参数）
+      const mcpServers = typeof mcpServersArg === 'function' ? mcpServersArg() : []
+      const created = await request('session/new', { cwd, mcpServers })
       const sessionId = created !== null && typeof created === 'object' ? created.sessionId : undefined
       if (typeof sessionId !== 'string') throw new Error('opencode session/new 未返回 sessionId')
       const result = await request('session/prompt', {

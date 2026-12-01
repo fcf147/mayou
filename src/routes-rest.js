@@ -119,6 +119,11 @@ function buildConfigFromProvider(state, temperature) {
       },
     },
   }
+  // MCP 服务器：按 opencode 原生格式注入（实测 opencode mcp add 生成的格式）
+  try {
+    const mcp = state.mcpStore?.toOpenCodeConfig?.()
+    if (mcp !== null && mcp !== undefined) config.mcp = mcp
+  } catch { /* ignore */ }
   return JSON.stringify(config, null, 2)
 }
 
@@ -221,6 +226,7 @@ export function registerChatRoutes(api, state, bridge) {
         prompt: prefix + prompt,
         // 若用户切换过模型，把 model 字段改写后再交给后端
         embeddedConfig: buildConfigFromProvider(state, body?.temperature),
+        mcpServers: typeof state.mcpStore?.toACPServers === 'function' ? state.mcpStore.toACPServers() : [],
         onFrame: (frame) => {
           if (frame.type === 'thinking') send({ type: 'thinking' })
           else if (frame.type === 'delta') send({ type: 'delta', text: frame.text })

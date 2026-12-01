@@ -2036,6 +2036,38 @@ html[data-gufa-ide] .liang-skin-backdrop{display:none!important}
 .gufa-spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--gufa-border-strong);border-top-color:var(--gufa-accent);
   animation:gufa-spin .7s linear infinite;flex:0 0 auto}
 @keyframes gufa-spin{to{transform:rotate(360deg)}}
+/* ── AI 工具审批弹窗 ───────────────────────────────────────────── */
+.gufa-approval-backdrop{position:absolute;inset:0;background:color-mix(in srgb, #000 55%, transparent);display:flex;align-items:center;
+  justify-content:center;z-index:300;padding:20px calc(var(--gufa-dock-width,0px) + 20px) 20px 20px}
+.gufa-approval-dialog{width:min(560px,94vw);max-height:82vh;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;
+  border:1px solid var(--gufa-border-strong);background:var(--gufa-layer);box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.gufa-approval-head{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--gufa-border);
+  color:var(--gufa-warn,#e5a23c)}
+.gufa-approval-headtext{min-width:0;flex:1}
+.gufa-approval-title{font-size:14px;font-weight:600;color:var(--gufa-text)}
+.gufa-approval-subtitle{font-size:12px;color:var(--gufa-text-dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gufa-approval-body{padding:14px 16px;overflow-y:auto;flex:1}
+.gufa-approval-tool{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.gufa-approval-tool-label{font-size:12px;color:var(--gufa-text-dim)}
+.gufa-approval-tool-name{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;padding:2px 8px;border-radius:5px;
+  background:var(--gufa-layer2);border:1px solid var(--gufa-border);color:var(--gufa-text)}
+.gufa-approval-diffs-title{font-size:12px;color:var(--gufa-text-dim);margin-bottom:8px}
+.gufa-approval-diff{border:1px solid var(--gufa-border);border-radius:8px;margin-bottom:8px;overflow:hidden}
+.gufa-approval-diff-path{padding:6px 10px;font:12px ui-monospace,SFMono-Regular,Consolas,monospace;
+  background:var(--gufa-layer2);color:var(--gufa-accent,#5b9dff);border-bottom:1px solid var(--gufa-border);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gufa-approval-diff-code{margin:0;padding:10px;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;
+  white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;color:var(--gufa-text)}
+.gufa-approval-note,.gufa-approval-warn{font-size:12px;color:var(--gufa-text-dim);line-height:1.5}
+.gufa-approval-warn{margin-top:12px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb, #e5a23c 10%, transparent);
+  border:1px solid color-mix(in srgb, #e5a23c 30%, transparent)}
+.gufa-approval-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--gufa-border)}
+.gufa-approval-btn{padding:6px 14px;border-radius:6px;border:1px solid var(--gufa-border-strong);
+  background:var(--gufa-layer2);color:var(--gufa-text);font-size:12px;cursor:default;transition:background 80ms}
+.gufa-approval-btn:hover{background:var(--gufa-hover)}
+.gufa-approval-btn-primary{background:var(--gufa-accent,#2f6fed);border-color:var(--gufa-accent,#2f6fed);color:#fff}
+.gufa-approval-btn-primary:hover{filter:brightness(1.08)}
+
 .gufa-modal-backdrop{position:absolute;inset:0;background:color-mix(in srgb, #000 42%, transparent);display:flex;align-items:center;
   justify-content:center;z-index:120;padding:20px calc(var(--gufa-dock-width,0px) + 20px) 20px 20px}
 .gufa-modal{width:min(460px,92vw);max-height:80vh;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;
@@ -7285,6 +7317,93 @@ function GufaChatMessageView(props) {
 
 /* ── 主组件：G.ChatPanel ─────────────────────────────────────────────── */
 
+/**
+ * AI 工具调用审批弹窗。
+ *
+ * request: { requestId, tool, title, diff, options }
+ *   diff 是 ACP 的 diff content 数组，每项形如
+ *   { type:'diff', path, oldText, newText }
+ * onDecide(decision) → 'reject' | 'once' | 'always'
+ */
+G.ApprovalDialog = function ApprovalDialog(props) {
+  const req = props.request ?? {}
+  const tool = typeof req.tool === 'string' && req.tool !== '' ? req.tool : '工具'
+  const title = typeof req.title === 'string' ? req.title : ''
+  const diffs = Array.isArray(req.diff) ? req.diff : []
+  const options = Array.isArray(req.options) ? req.options : []
+  const canAlways = options.includes('always')
+
+  // Esc 一律按「拒绝」处理（不执行 AI 请求）
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        props.onDecide('reject')
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [props])
+
+  return h(
+    'div',
+    { className: 'gufa-approval-backdrop', onMouseDown: (e) => { if (e.target === e.currentTarget) props.onDecide('reject') } },
+    h(
+      'div',
+      { className: 'gufa-approval-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'AI 工具审批' },
+      h(
+        'div',
+        { className: 'gufa-approval-head' },
+        h(G.Icon, { name: 'shield', size: 18 }),
+        h('div', { className: 'gufa-approval-headtext' },
+          h('div', { className: 'gufa-approval-title' }, 'AI 请求执行工具'),
+          h('div', { className: 'gufa-approval-subtitle' }, title !== '' ? title : tool),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'gufa-approval-body' },
+        h('div', { className: 'gufa-approval-tool' },
+          h('span', { className: 'gufa-approval-tool-label' }, '工具'),
+          h('code', { className: 'gufa-approval-tool-name' }, tool),
+        ),
+        diffs.length > 0
+          ? h(
+              'div',
+              { className: 'gufa-approval-diffs' },
+              h('div', { className: 'gufa-approval-diffs-title' }, '将改动 ' + diffs.length + ' 个文件：'),
+              ...diffs.map((d, i) => h(
+                'div',
+                { className: 'gufa-approval-diff', key: i },
+                h('div', { className: 'gufa-approval-diff-path' }, d?.path ?? '(未命名文件)'),
+                typeof d?.newText === 'string' && d.newText !== ''
+                  ? h('pre', { className: 'gufa-approval-diff-code' }, d.newText.slice(0, 1200))
+                  : null,
+              )),
+            )
+          : h('div', { className: 'gufa-approval-note' }, '该工具不会改动文件，或改动内容不可预览。'),
+        h('div', { className: 'gufa-approval-warn' }, '请确认后再允许；AI 可能因理解偏差改错文件。'),
+      ),
+      h(
+        'div',
+        { className: 'gufa-approval-actions' },
+        h('button', {
+          type: 'button', className: 'gufa-approval-btn', onClick: () => props.onDecide('reject'),
+        }, '拒绝'),
+        canAlways
+          ? h('button', {
+              type: 'button', className: 'gufa-approval-btn', onClick: () => props.onDecide('always'),
+            }, '始终允许')
+          : null,
+        h('button', {
+          type: 'button', className: 'gufa-approval-btn gufa-approval-btn-primary',
+          onClick: () => props.onDecide('once'),
+        }, '允许本次'),
+      ),
+    ),
+  )
+}
+
 G.ChatPanel = function ChatPanel(props) {
   const t = G.useT()
   const project = props.project !== null && typeof props.project === 'object' ? props.project : null
@@ -7314,6 +7433,8 @@ G.ChatPanel = function ChatPanel(props) {
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [providerList, setProviderList] = useState([])
   const [providerPanelOpen, setProviderPanelOpen] = useState(false)
+  // AI 工具审批弹窗：{ requestId, tool, title, diff, options } | null
+  const [approval, setApproval] = useState(null)
 
   /** 重新拉取当前服务商/模型信息（切换后调用）。 */
   const reloadInfo = useCallback(async () => {
@@ -7590,15 +7711,15 @@ G.ChatPanel = function ChatPanel(props) {
         }), false)
         return
       case 'approval': {
-        // CodeBuddy: opencode 执行前审批。PoC 用 confirm，后续可换 G.Modal 富界面。
+        // 富界面审批弹窗：展示工具名与文件差异，支持「拒绝 / 允许本次 / 始终允许」
         setThinking(false)
-        const requestId = action.requestId
-        const tool = typeof event.tool === 'string' ? event.tool : '工具'
-        const diffText = Array.isArray(event.diff) && event.diff.length > 0
-          ? event.diff.map((d) => `${d.path}: ${d.newText}`).join('\n')
-          : ''
-        const allowed = window.confirm(`AI 请求执行：${tool}\n${diffText}\n\n允许本次执行？`)
-        void G.api('opencode.permission', { requestId, decision: allowed ? 'once' : 'reject' }).catch(() => undefined)
+        setApproval({
+          requestId: action.requestId,
+          tool: typeof event.tool === 'string' && event.tool !== '' ? event.tool : '工具',
+          title: typeof event.title === 'string' ? event.title : '',
+          diff: Array.isArray(event.diff) ? event.diff : [],
+          options: Array.isArray(event.options) ? event.options : [],
+        })
         return
       }
       case 'finish':
@@ -7947,6 +8068,16 @@ G.ChatPanel = function ChatPanel(props) {
           currentId: info.providerId,
           onClose: () => setProviderPanelOpen(false),
           onChanged: () => void reloadInfo(),
+        })
+      : null,
+    approval !== null
+      ? h(G.ApprovalDialog, {
+          request: approval,
+          onDecide: (decision) => {
+            const req = approval
+            setApproval(null)
+            void G.api('opencode.permission', { requestId: req.requestId, decision }).catch(() => undefined)
+          },
         })
       : null,
     h(
@@ -11332,6 +11463,21 @@ if (typeof window !== 'undefined') {
  * 只在独立版使用；不依赖任何 DSH 服务。
  */
 
+const GUFA_MCP_CSS = `
+.gufa-mcp-list{display:flex;flex-direction:column;gap:8px}
+.gufa-mcp-item{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--gufa-border);
+  border-radius:8px;background:var(--gufa-layer2)}
+.gufa-mcp-item-main{flex:1;min-width:0}
+.gufa-mcp-item-name{font-size:13px;color:var(--gufa-text);font-weight:600}
+.gufa-mcp-item-desc{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--gufa-text-dim);
+  margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gufa-mcp-editor{border:1px solid var(--gufa-border);border-radius:8px;padding:14px;background:var(--gufa-layer2);margin-top:12px}
+.gufa-mcp-editor-title{font-size:13px;font-weight:600;color:var(--gufa-text);margin-bottom:12px}
+.gufa-mcp-field{display:block;margin-bottom:10px}
+.gufa-mcp-label{display:block;font-size:11px;color:var(--gufa-text-dim);margin-bottom:4px}
+.gufa-mcp-input{width:100%;box-sizing:border-box}
+.gufa-mcp-editor-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+`
 const GUFA_SETTINGS_CSS_58 = `
 .gufa-set-backdrop{position:fixed;inset:0;z-index:2147483300;display:flex;align-items:center;justify-content:center;
   background:rgba(0,0,0,.55);padding:24px;box-sizing:border-box}
@@ -11376,6 +11522,7 @@ const GUFA_SETTINGS_SECTIONS = [
   { id: 'appearance', label: '外观', icon: 'image' },
   { id: 'editor', label: '编辑器', icon: 'code' },
   { id: 'ai', label: 'AI', icon: 'sparkles' },
+  { id: 'mcp', label: 'MCP', icon: 'plug' },
   { id: 'terminal', label: '终端', icon: 'terminal' },
   { id: 'files', label: '文件', icon: 'files' },
   { id: 'notifications', label: '通知', icon: 'bell' },
@@ -11443,6 +11590,194 @@ function GufaSetNumber(props) {
 }
 
 /** 设置页面主体。 */
+/**
+ * MCP 服务器管理面板。
+ * 数据来自后端 mcp.list / mcp.save / mcp.remove，
+ * 保存到 <userData>/mcp.json，并注入 opencode.json 的 mcp.servers。
+ */
+G.McpPanel = function McpPanel() {
+  const [servers, setServers] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [editing, setEditing] = useState(null)
+  const [form, setForm] = useState({ id: '', name: '', type: 'local', command: '', url: '', env: '', headers: '', enabled: true })
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const r = await G.api('mcp.list')
+      setServers(Array.isArray(r?.value?.servers) ? r.value.servers : [])
+    } catch (e) {
+      setError(G.errorText(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  const startAdd = () => {
+    setEditing('__new__')
+    setForm({ id: '', name: '', type: 'local', command: '', url: '', env: '', headers: '', enabled: true })
+  }
+  const startEdit = (srv) => {
+    setEditing(srv.id)
+    const kv = (obj) => Object.entries(obj ?? {}).map(([k, v]) => k + '=' + v).join('\n')
+    setForm({
+      id: srv.id,
+      name: srv.name ?? srv.id,
+      type: srv.type ?? 'local',
+      command: (srv.command ?? []).join(' '),
+      url: srv.url ?? '',
+      env: kv(srv.env),
+      headers: kv(srv.headers),
+      enabled: srv.enabled !== false,
+    })
+  }
+  const parseKV = (text) => {
+    const out = {}
+    for (const line of String(text ?? '').split(/\r?\n/)) {
+      const i = line.indexOf('=')
+      if (i <= 0) continue
+      const k = line.slice(0, i).trim()
+      if (k !== '') out[k] = line.slice(i + 1).trim()
+    }
+    return out
+  }
+  const save = async () => {
+    setError('')
+    try {
+      const payload = {
+        id: form.id.trim(),
+        name: form.name.trim(),
+        type: form.type,
+        enabled: form.enabled,
+        command: form.type === 'local' ? form.command.trim().split(/\s+/).filter(Boolean) : [],
+        url: form.type === 'remote' ? form.url.trim() : '',
+        env: form.type === 'local' ? parseKV(form.env) : {},
+        headers: form.type === 'remote' ? parseKV(form.headers) : {},
+      }
+      await G.api('mcp.save', payload)
+      setEditing(null)
+      await load()
+    } catch (e) {
+      setError(G.errorText(e))
+    }
+  }
+  const remove = async (id) => {
+    setError('')
+    try {
+      await G.api('mcp.remove', { id })
+      await load()
+    } catch (e) {
+      setError(G.errorText(e))
+    }
+  }
+  const toggle = async (srv) => {
+    try {
+      await G.api('mcp.save', { ...srv, enabled: srv.enabled === false })
+      await load()
+    } catch (e) {
+      setError(G.errorText(e))
+    }
+  }
+
+  const field = (label, key, placeholder, multiline) => h(
+    'label',
+    { className: 'gufa-mcp-field' },
+    h('span', { className: 'gufa-mcp-label' }, label),
+    multiline
+      ? h('textarea', {
+          className: 'gufa-textarea gufa-mcp-input', rows: 3, value: form[key], placeholder,
+          onChange: (e) => setForm((f) => ({ ...f, [key]: e.target.value })),
+        })
+      : h('input', {
+          className: 'gufa-input gufa-mcp-input', value: form[key], placeholder,
+          onChange: (e) => setForm((f) => ({ ...f, [key]: e.target.value })),
+        }),
+  )
+
+  return h(
+    'div',
+    null,
+    h('div', { className: 'gufa-set-section-title' }, 'MCP 服务器'),
+    h('div', { className: 'gufa-set-note', style: { marginBottom: 12 } },
+      'MCP（Model Context Protocol）让 AI 调用外部工具。配置会写入 opencode，重启对话后生效。'),
+
+    error !== '' ? h('div', { className: 'gufa-error-banner' }, error) : null,
+
+    editing !== null
+      ? h(
+          'div',
+          { className: 'gufa-mcp-editor' },
+          h('div', { className: 'gufa-mcp-editor-title' }, editing === '__new__' ? '新增 MCP 服务器' : '编辑 ' + editing),
+          field('标识（唯一）', 'id', '例如 filesystem'),
+          field('显示名', 'name', '可选'),
+          h(
+            'div',
+            { className: 'gufa-mcp-field' },
+            h('span', { className: 'gufa-mcp-label' }, '类型'),
+            h('select', {
+              className: 'gufa-select gufa-mcp-input',
+              value: form.type,
+              onChange: (e) => setForm((f) => ({ ...f, type: e.target.value })),
+            },
+              h('option', { value: 'local' }, '本地命令（stdio）'),
+              h('option', { value: 'remote' }, '远程服务（HTTP）'),
+            ),
+          ),
+          form.type === 'local'
+            ? h('div', null,
+                field('启动命令', 'command', '例如 npx -y @modelcontextprotocol/server-filesystem D:/'),
+                field('环境变量（每行 KEY=VALUE）', 'env', '可选', true),
+              )
+            : h('div', null,
+                field('URL', 'url', 'https://example.com/mcp'),
+                field('请求头（每行 KEY=VALUE）', 'headers', '可选，例如 Authorization=Bearer xxx', true),
+              ),
+          h(
+            'div',
+            { className: 'gufa-mcp-editor-actions' },
+            h('button', { type: 'button', className: 'gufa-set-btn', onClick: () => setEditing(null) }, '取消'),
+            h('button', { type: 'button', className: 'gufa-set-btn gufa-set-btn-primary', onClick: () => void save() }, '保存'),
+          ),
+        )
+      : h(
+          'div',
+          null,
+          h('button', { type: 'button', className: 'gufa-set-btn gufa-set-btn-primary', onClick: startAdd }, '+ 添加服务器'),
+          loading
+            ? h('div', { className: 'gufa-set-note', style: { marginTop: 12 } }, '加载中…')
+            : servers.length === 0
+              ? h('div', { className: 'gufa-set-note', style: { marginTop: 12 } },
+                  '还没有配置 MCP 服务器。点上方按钮添加。')
+              : h(
+                  'div',
+                  { className: 'gufa-mcp-list', style: { marginTop: 12 } },
+                  ...servers.map((srv) => h(
+                    'div',
+                    { className: 'gufa-mcp-item', key: srv.id },
+                    h('div', { className: 'gufa-mcp-item-main' },
+                      h('div', { className: 'gufa-mcp-item-name' }, srv.name ?? srv.id),
+                      h('div', { className: 'gufa-mcp-item-desc' },
+                        srv.type === 'remote'
+                          ? (srv.url || '远程服务')
+                          : (srv.command ?? []).join(' '),
+                      ),
+                    ),
+                    h('button', {
+                      type: 'button', className: 'gufa-set-btn',
+                      title: srv.enabled === false ? '已停用，点击启用' : '已启用，点击停用',
+                      onClick: () => void toggle(srv),
+                    }, srv.enabled === false ? '启用' : '停用'),
+                    h('button', { type: 'button', className: 'gufa-set-btn', onClick: () => startEdit(srv) }, '编辑'),
+                    h('button', { type: 'button', className: 'gufa-set-btn', onClick: () => void remove(srv.id) }, '删除'),
+                  )),
+                ),
+        ),
+  )
+}
+
 G.SettingsDialog = function SettingsDialog(props) {
   const h = G.h
   const [all, setAll] = useState(null)
@@ -11567,6 +11902,10 @@ G.SettingsDialog = function SettingsDialog(props) {
         h(GufaSetRow, { label: '自动保存延迟', hint: '毫秒，仅「延迟后保存」生效' },
           h(GufaSetNumber, { value: s.autoSaveDelay, min: 200, max: 10000, step: 100, onChange: (v) => void patch('editor', 'autoSaveDelay', v) })),
       )
+    }
+
+    if (section === 'mcp') {
+      return h(G.McpPanel)
     }
 
     if (section === 'ai') {
@@ -11730,7 +12069,7 @@ G.SettingsDialog = function SettingsDialog(props) {
   return h(
     'div',
     { className: 'gufa-set-backdrop', onMouseDown: (e) => { if (e.target === e.currentTarget) props.onClose?.() } },
-    h('style', null, GUFA_SETTINGS_CSS_58),
+    h('style', null, GUFA_SETTINGS_CSS_58 + GUFA_MCP_CSS),
     h(
       'div',
       { className: 'gufa-set-dialog', onMouseDown: (e) => e.stopPropagation() },

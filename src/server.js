@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process'
 import { registerFsRoutes } from './routes-fs.js'
 import { registerProviderRoutes } from './routes-providers.js'
 import { registerSettingsRoutes } from './routes-settings.js'
+import { registerMcpRoutes } from './routes-mcp.js'
 import {
   registerProjectRoutes,
   registerGitRoutes2,
@@ -42,6 +43,7 @@ export function createApp(options = {}) {
     sshStore: options.sshStore ?? null,
     providerStore: options.providerStore ?? null,
     settingsStore: options.settingsStore ?? null,
+    mcpStore: options.mcpStore ?? null,
   }
 
   const routes = new Map()
@@ -95,6 +97,7 @@ export function registerCoreRoutes(api, state) {
   registerTerminalRoutes(api, state)
   registerProviderRoutes(api, state)
   registerSettingsRoutes(api, state)
+  registerMcpRoutes(api, state)
 }
 
 /* ── git ───────────────────────────────────────────────────────────────── */
