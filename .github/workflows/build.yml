@@ -1,0 +1,159 @@
+name: Build Mayou Release
+
+on:
+  # 手动触发（推荐：想发版时才跑）
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（如 1.1.0）'
+        required: true
+        default: '1.1.0'
+  # 打 tag 时自动构建，例如 git tag v1.1.0 && git push origin v1.1.0
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write   # 需要上传 Release 资产
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    env:
+      BUN_VERSION: '1.4.4'
+      ELECTRON_VERSION: '44.7.0'
+      # opencode CLI 的 GitHub release（anomalyco/opencode 是 sst/opencode 的新地址）
+      OPENCODE_REPO: 'anomalyco/opencode'
+      # 7-Zip 便携版（GitHub Actions 的 windows-latest 不预装 7z 命令行）
+      SEVENZIP_VERSION: '24.09'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 确定版本号
+        id: ver
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            V="${{ github.event.inputs.version }}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
+          echo "value=$V" >> $GITHUB_OUTPUT
+          echo "版本号: $V"
+
+      # ── 工具链 ──────────────────────────────────────────────
+      - name: 安装 bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: 安装依赖（ssh2 会被打包进 helpers.cjs）
+        shell: bash
+        run: |
+          corepack enable
+          corepack prepare pnpm@9 --activate
+          pnpm install --frozen-lockfile
+
+      - name: 下载 7-Zip
+        id: sevenzip
+        shell: pwsh
+        run: |
+          # 7-Zip 官方只提供 NSIS 安装器。静默安装到短路径 C:\7z：
+          # /D 必须是最后一个参数且不带引号，否则会被当成普通参数。
+          $tag = "${{ env.SEVENZIP_VERSION }}".Replace('.', '')
+          $url = "https://www.7-zip.org/a/7z${tag}-x64.exe"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\7z-installer.exe" -UseBasicParsing
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\7z-installer.exe" `
+            -ArgumentList '/S', '/D=C:\7z' -Wait -PassThru
+          if (-not (Test-Path 'C:\7z\7z.exe')) { throw "7-Zip 安装失败（退出码 $($p.ExitCode)）" }
+          if (-not (Test-Path 'C:\7z\7z.sfx')) { throw '7z.sfx 不存在' }
+          echo "BIN=C:\7z\7z.exe" >> $env:GITHUB_OUTPUT
+          echo "SFX=C:\7z\7z.sfx" >> $env:GITHUB_OUTPUT
+
+      - name: 下载 Electron 运行时
+        shell: bash
+        run: |
+          curl -fsSL \
+            "https://registry.npmmirror.com/-/binary/electron/${{ env.ELECTRON_VERSION }}/electron-v${{ env.ELECTRON_VERSION }}-win32-x64.zip" \
+            -o electron.zip
+          ls -lh electron.zip
+
+      - name: 下载 opencode CLI
+        shell: bash
+        run: |
+          curl -fsSL \
+            "https://api.github.com/repos/${{ env.OPENCODE_REPO }}/releases/latest" \
+            -o oc-release.json
+          ASSET=$(node -e "
+            const j=require('./oc-release.json');
+            const a=(j.assets||[]).find(x=>x.name==='opencode-windows-x64.zip');
+            if(!a){console.error('找不到 opencode-windows-x64.zip');process.exit(1)}
+            process.stdout.write(a.browser_download_url)
+          ")
+          echo "下载: $ASSET"
+          curl -fsSL "$ASSET" -o opencode.zip
+          mkdir -p dist
+          cd dist && unzip -q ../opencode.zip
+          # zip 里的可执行文件名不固定，自动找到任意 .exe 并统一成 opencode.exe
+          if [ -f opencode.exe ]; then
+            echo "已找到 opencode.exe"
+          else
+            FOUND=$(find . -maxdepth 2 -type f -iname '*.exe' | head -1)
+            if [ -z "$FOUND" ]; then echo '找不到任何 exe'; exit 1; fi
+            echo "重命名 $FOUND -> opencode.exe"
+            mv "$FOUND" opencode.exe
+          fi
+          ls -lh opencode.exe
+
+      # ── 构建 ────────────────────────────────────────────────
+      - name: 组装桌面版目录（含 bun 编译 helpers.cjs）
+        shell: bash
+        env:
+          ELECTRON_ZIP: ${{ github.workspace }}/electron.zip
+        run: ./scripts/build-desktop.sh
+
+      - name: 打自解压安装包
+        shell: bash
+        env:
+          PRODUCT_VERSION: ${{ steps.ver.outputs.value }}
+          SEVEN_ZIP: ${{ steps.sevenzip.outputs.BIN }}
+          SFX_MODULE: ${{ steps.sevenzip.outputs.SFX }}
+        run: node scripts/make-sfx.mjs
+
+      # ── 校验 ────────────────────────────────────────────────
+      - name: 校验产物
+        shell: bash
+        run: |
+          ls -lh build-out/*.exe
+          test -f "build-out/Mayou-${{ steps.ver.outputs.value }}-setup.exe"
+
+      # ── 发布 ────────────────────────────────────────────────
+      - name: 上传构建产物（Artifact）
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mayou-${{ steps.ver.outputs.value }}-setup
+          path: build-out/Mayou-${{ steps.ver.outputs.value }}-setup.exe
+          retention-days: 90
+
+      - name: 创建 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: 码友 ${{ steps.ver.outputs.value }}
+          body: |
+            码友 Mayou ${{ steps.ver.outputs.value }}
+
+            双击安装包 → 解压 → 运行包内「安装.bat」完成安装。
+
+            功能：Monaco 编辑器、AI 对话（流式 + 自主改文件 + diff 审查）、
+            MCP、扩展生态、SSH 与远程工作区、Git、终端、搜索。
+
+            注：Windows 可能提示 SmartScreen（未购买代码签名证书），
+            点「更多信息」→「仍要运行」即可。
+          files: build-out/Mayou-${{ steps.ver.outputs.value }}-setup.exe
+          draft: false
+          prerelease: false
