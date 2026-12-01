@@ -232,8 +232,39 @@ export function registerChatRoutes(api, state, bridge) {
           else if (frame.type === 'delta') send({ type: 'delta', text: frame.text })
           else if (frame.type === 'usage') send({ type: 'usage', usage: frame.usage })
           else if (frame.type === 'error') send({ type: 'error', message: frame.message })
+          else if (frame.type === 'file_edit') {
+            // AI 改完文件：把 oldText/newText 推给前端展示「已改文件」卡片
+            send({ type: 'file_edit', path: frame.path, oldText: frame.oldText, newText: frame.newText, tool: frame.tool })
+          }
+          else if (frame.type === 'tool_status') {
+            // 工具执行进度
+            send({ type: 'tool_status', callId: frame.callId, name: frame.name, status: frame.status })
+          }
         },
-        onPermission: () => 'reject',
+        // 审批：推送 permission_request 给前端，等 opencode.permission 决策。
+        // 之前硬编码 'reject'，导致 AI 工具调用永远无法执行、审批弹窗从不出现。
+        onPermission: (req) => new Promise((resolveDecision) => {
+          const requestId = req.id
+          const toolCall = req.toolCall ?? {}
+          const diff = Array.isArray(toolCall.content)
+            ? toolCall.content.filter((c) => c?.type === 'diff')
+            : []
+          send({
+            type: 'permission_request',
+            requestId,
+            tool: String(toolCall.name ?? ''),
+            title: '',
+            diff,
+            options: Array.isArray(req.options) ? req.options.map((o) => String(o?.optionId ?? '')) : [],
+          })
+          const timer = setTimeout(() => {
+            if (state.approvals.has(requestId)) {
+              state.approvals.delete(requestId)
+              resolveDecision('reject')
+            }
+          }, 60_000)
+          state.approvals.set(requestId, { resolve: resolveDecision, timer })
+        }),
       })
       send({ type: 'done' })
     } catch (error) {

@@ -18917,7 +18917,15 @@ function mapSessionUpdate(sessionId, update, source = "live") {
       const { callId, name } = toolIdentity(update);
       const rawStatus = String(update.status ?? "");
       const status = rawStatus === "completed" || rawStatus === "failed" || rawStatus === "in_progress" ? rawStatus : "in_progress";
-      return { type: "ToolCallCompleted", sessionId, callId, name, status };
+      const content = Array.isArray(update.content) ? update.content : [];
+      const diffs = content.filter((c) => c !== null && typeof c === "object" && c.type === "diff").map((d) => ({
+        path: String(d.path ?? ""),
+        oldText: typeof d.oldText === "string" ? d.oldText : "",
+        newText: typeof d.newText === "string" ? d.newText : "",
+      }));
+      const locations = Array.isArray(update.locations) ? update.locations.map((l) => ({ path: String(l?.path ?? "") })).filter((l) => l.path !== "") : [];
+      const kind = String(update.kind ?? "");
+      return { type: "ToolCallCompleted", sessionId, callId, name, status, kind, diffs, locations };
     }
     case "usage_update": {
       const used = Number(update.used ?? 0);
@@ -18958,7 +18966,7 @@ function toNativePath(p) {
     return `${m[1].toUpperCase()}:\\${m[2].replace(/\//g, "\\")}`;
   return p;
 }
-function updateToFrames(update) {
+function updateToFrames(update, toolNames = null) {
   if (update === null || typeof update !== "object")
     return [];
   const event = mapSessionUpdate("", update);
@@ -18967,6 +18975,19 @@ function updateToFrames(update) {
       return event.text === "" ? [] : [{ type: "delta", text: event.text }];
     case "ThoughtDelta":
       return [{ type: "thinking" }];
+    case "ToolCallStarted":
+      if (toolNames !== null) toolNames.set(event.callId, event.name);
+      return [{ type: "tool_status", callId: event.callId, name: event.name, status: "running" }];
+    case "ToolCallCompleted": {
+      const resolvedName = event.name !== "" ? event.name : (toolNames !== null ? (toolNames.get(event.callId) ?? "") : "");
+      const frames = [{ type: "tool_status", callId: event.callId, name: resolvedName, status: event.status }];
+      if (event.status === "completed" && Array.isArray(event.diffs) && event.diffs.length > 0) {
+        for (const d of event.diffs) {
+          frames.push({ type: "file_edit", path: d.path, oldText: d.oldText, newText: d.newText, tool: resolvedName });
+        }
+      }
+      return frames;
+    }
     case "Ignored":
       return [];
     default:
@@ -19030,8 +19051,9 @@ function runOpencodePrompt(options) {
       onFrame(frame);
     } catch {}
   };
+  const toolNames = new Map();
   const emitUpdate = (update) => {
-    for (const frame of updateToFrames(update))
+    for (const frame of updateToFrames(update, toolNames))
       send(frame);
   };
   const handleLine = (line) => {
@@ -20302,8 +20324,21 @@ ${ctxSel.content}
             send({ type: "usage", usage: frame.usage });
           else if (frame.type === "error")
             send({ type: "error", message: frame.message });
+          else if (frame.type === "file_edit")
+            send({ type: "file_edit", path: frame.path, oldText: frame.oldText, newText: frame.newText, tool: frame.tool });
+          else if (frame.type === "tool_status")
+            send({ type: "tool_status", callId: frame.callId, name: frame.name, status: frame.status });
         },
-        onPermission: () => "reject"
+        onPermission: (req) => new Promise((resolveDecision) => {
+          const requestId = req.id;
+          const toolCall = req.toolCall ?? {};
+          const diff = Array.isArray(toolCall.content) ? toolCall.content.filter((c) => c?.type === "diff") : [];
+          send({ type: "permission_request", requestId, tool: String(toolCall.name ?? ""), title: "", diff, options: Array.isArray(req.options) ? req.options.map((o) => String(o?.optionId ?? "")) : [] });
+          const timer = setTimeout(() => {
+            if (state.approvals.has(requestId)) { state.approvals.delete(requestId); resolveDecision("reject"); }
+          }, 60000);
+          state.approvals.set(requestId, { resolve: resolveDecision, timer });
+        })
       });
       send({ type: "done" });
     } catch (error) {

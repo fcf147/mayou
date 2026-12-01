@@ -2036,6 +2036,17 @@ html[data-gufa-ide] .liang-skin-backdrop{display:none!important}
 .gufa-spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--gufa-border-strong);border-top-color:var(--gufa-accent);
   animation:gufa-spin .7s linear infinite;flex:0 0 auto}
 @keyframes gufa-spin{to{transform:rotate(360deg)}}
+/* ── AI 已改文件卡片 ───────────────────────────────────────────── */
+.gufa-fileedits{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;
+  border-top:1px solid var(--gufa-border);background:var(--gufa-layer2)}
+.gufa-fileedits-title{font-size:11px;color:var(--gufa-text-dim);margin-right:2px}
+.gufa-fileedit-card{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:6px;
+  border:1px solid var(--gufa-border-strong);background:var(--gufa-layer);color:var(--gufa-text);
+  font:inherit;font-size:11px;cursor:default;max-width:220px}
+.gufa-fileedit-card:hover{border-color:var(--gufa-accent,#2f6fed);background:var(--gufa-hover)}
+.gufa-fileedit-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px ui-monospace,SFMono-Regular,Consolas,monospace}
+.gufa-fileedit-stat{color:var(--gufa-text-dim);white-space:nowrap}
+
 /* ── AI 工具审批弹窗 ───────────────────────────────────────────── */
 .gufa-approval-backdrop{position:absolute;inset:0;background:color-mix(in srgb, #000 55%, transparent);display:flex;align-items:center;
   justify-content:center;z-index:300;padding:20px calc(var(--gufa-dock-width,0px) + 20px) 20px 20px}
@@ -6796,6 +6807,25 @@ function gufaChatTransition(event) {
     case 'usage':
       // 精确 token 用量（ACP PromptResponse.usage）
       return { kind: 'usage', usage: event.usage ?? null }
+    case 'file_edit':
+      // AI 改完文件：ACP tool_call_update.completed 里的 diff（含改前/改后全文）
+      return {
+        kind: 'file_edit',
+        edit: {
+          path: typeof event.path === 'string' ? event.path : '',
+          oldText: typeof event.oldText === 'string' ? event.oldText : '',
+          newText: typeof event.newText === 'string' ? event.newText : '',
+          tool: typeof event.tool === 'string' ? event.tool : '',
+        },
+      }
+    case 'tool_status':
+      // 工具执行状态（running / completed / failed），用于显示进度
+      return {
+        kind: 'tool_status',
+        callId: typeof event.callId === 'string' ? event.callId : '',
+        name: typeof event.name === 'string' ? event.name : '',
+        status: typeof event.status === 'string' ? event.status : 'running',
+      }
     default:
       return { kind: 'ignore' }
   }
@@ -7435,6 +7465,10 @@ G.ChatPanel = function ChatPanel(props) {
   const [providerPanelOpen, setProviderPanelOpen] = useState(false)
   // AI 工具审批弹窗：{ requestId, tool, title, diff, options } | null
   const [approval, setApproval] = useState(null)
+  // AI 自主改文件的结果，用于对话里展示「已改文件」卡片
+  const [fileEdits, setFileEdits] = useState([])
+  // 当前正在执行的工具（状态栏显示）
+  const [activeTool, setActiveTool] = useState('')
 
   /** 重新拉取当前服务商/模型信息（切换后调用）。 */
   const reloadInfo = useCallback(async () => {
@@ -7710,6 +7744,18 @@ G.ChatPanel = function ChatPanel(props) {
           )),
         }), false)
         return
+      case 'file_edit': {
+        // AI 改完文件：记录到本轮结果，对话里显示可点击的「已改文件」卡片
+        if (action.edit !== undefined && action.edit.path !== '') {
+          setFileEdits((current) => [...current, action.edit])
+        }
+        return
+      }
+      case 'tool_status': {
+        // 工具进度：running 显示，completed/failed 清除
+        setActiveTool(action.status === 'running' ? (action.name || '工具') : '')
+        return
+      }
       case 'approval': {
         // 富界面审批弹窗：展示工具名与文件差异，支持「拒绝 / 允许本次 / 始终允许」
         setThinking(false)
@@ -7747,6 +7793,8 @@ G.ChatPanel = function ChatPanel(props) {
   }, [clearWatchdog, finishStream])
 
   const sendMessage = useCallback((overrideText) => {
+    setFileEdits([])
+    setActiveTool('')
     const raw = typeof overrideText === 'string' ? overrideText : input
     const text = raw.trim()
     if (text === '' || streamRef.current !== null) return
@@ -8125,6 +8173,39 @@ G.ChatPanel = function ChatPanel(props) {
       h(
         'div',
         { className: 'gufa-chat-card', 'data-focus': inputFocused ? '' : undefined },
+        /* AI 自主改文件结果：可点击打开 diff 审查 */
+        fileEdits.length > 0
+          ? h(
+              'div',
+              { className: 'gufa-fileedits' },
+              h('div', { className: 'gufa-fileedits-title' },
+                'AI 已改动 ' + fileEdits.length + ' 个文件'),
+              ...fileEdits.map((edit, i) => h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'gufa-fileedit-card',
+                  key: i,
+                  title: '点击打开改动前后对比',
+                  onClick: () => {
+                    try {
+                      G.bus?.emit?.('editor:open-diff', {
+                        path: edit.path,
+                        oldText: edit.oldText,
+                        newText: edit.newText,
+                        title: G.basename?.(edit.path) ?? edit.path,
+                      })
+                    } catch { /* ignore */ }
+                  },
+                },
+                h(G.Icon, { name: 'diff', size: 13 }),
+                h('span', { className: 'gufa-fileedit-path' },
+                  G.basename?.(edit.path) ?? edit.path),
+                h('span', { className: 'gufa-fileedit-stat' },
+                  '+' + String(edit.newText ?? '').split('\n').length + ' 行'),
+              )),
+            )
+          : null,
         /* 上方：输入框 + 内联的快捷动作（有编辑器上下文时才显示） */
         h(
           'div',
@@ -16100,6 +16181,36 @@ G.GufaApp = function GufaApp(props) {
   const [banner, setBanner] = useState('')
   const [tabs, setTabs] = useState([])
   const [activePath, setActivePath] = useState(null)
+
+  /* AI 改完文件 → 打开只读 diff 审查（由 ChatPanel 通过 bus 发来） */
+  useEffect(() => {
+    if (G.bus === null || G.bus === undefined || typeof G.bus.on !== 'function') return undefined
+    return G.bus.on('editor:open-diff', (detail) => {
+      const path = typeof detail?.path === 'string' && detail.path !== '' ? detail.path : ''
+      if (path === '') return
+      const oldText = typeof detail?.oldText === 'string' ? detail.oldText : ''
+      const newText = typeof detail?.newText === 'string' ? detail.newText : ''
+      const base = path.replace(/^gufa-diff:/, '')
+      const key = 'gufa-diff:' + base + ':' + Date.now()
+      const tab = {
+        path: key,
+        title: '审查：' + (G.basename?.(path) ?? path),
+        kind: 'diff',
+        content: newText,
+        savedContent: newText,
+        dirty: false,
+        language: G.languageOfPath?.(path) ?? 'plaintext',
+        compareLeft: oldText,
+        compareSavedLeft: oldText,
+        diff: { left: oldText, leftPath: path, rightPath: path, staged: false, editable: false, compare: false },
+        diffKey: Date.now(),
+        aiReview: true,
+      }
+      setTabs((current) => [...current, tab])
+      setActivePath(key)
+      setBanner('')
+    })
+  }, [])
   /* 选区（给右侧 AI 用）单独更新；光标位置/行数走 G.cursorStore，避免每次按键重渲染整个 IDE。 */
   const [selection, setSelection] = useState(null)
   /* 编辑器内容缓冲：Monaco 每次按键只写这里，300ms 停顿后才同步进 tabs（保存/自动保存直接读缓冲）。 */

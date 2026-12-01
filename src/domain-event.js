@@ -53,7 +53,21 @@ export function mapSessionUpdate(sessionId, update, source = 'live') {
       const status = rawStatus === 'completed' || rawStatus === 'failed' || rawStatus === 'in_progress'
         ? rawStatus
         : 'in_progress'
-      return { type: 'ToolCallCompleted', sessionId, callId, name, status }
+      // ACP 在 tool_call_update.completed 的 content 里带 diff 项：
+      //   { type:'diff', path, oldText, newText }
+      // locations 里带绝对路径。UI 据此展示「已改文件」并提供 diff 审查。
+      const content = Array.isArray(update.content) ? update.content : []
+      const diffs = content.filter((c) => c !== null && typeof c === 'object' && c.type === 'diff')
+        .map((d) => ({
+          path: String(d.path ?? ''),
+          oldText: typeof d.oldText === 'string' ? d.oldText : '',
+          newText: typeof d.newText === 'string' ? d.newText : '',
+        }))
+      const locations = Array.isArray(update.locations)
+        ? update.locations.map((l) => ({ path: String(l?.path ?? '') })).filter((l) => l.path !== '')
+        : []
+      const kind = String(update.kind ?? '')
+      return { type: 'ToolCallCompleted', sessionId, callId, name, status, kind, diffs, locations }
     }
     case 'usage_update': {
       const used = Number(update.used ?? 0)

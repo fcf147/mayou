@@ -31,7 +31,7 @@ function toNativePath(p) {
  * 走反腐层：ACP 原生 update → DomainEvent → SSE 帧。
  * 桥和上层都不直接消费 ACP 类型，OpenCode 契约变了只改 domain-event.js。
  */
-export function updateToFrames(update) {
+export function updateToFrames(update, toolNames = null) {
   if (update === null || typeof update !== 'object') return []
   const event = mapSessionUpdate('', update)
   switch (event.type) {
@@ -39,6 +39,27 @@ export function updateToFrames(update) {
       return event.text === '' ? [] : [{ type: 'delta', text: event.text }]
     case 'ThoughtDelta':
       return [{ type: 'thinking' }]
+    case 'ToolCallStarted':
+      if (toolNames !== null) toolNames.set(event.callId, event.name)
+      return [{ type: 'tool_status', callId: event.callId, name: event.name, status: 'running' }]
+    case 'ToolCallCompleted': {
+      const resolvedName = event.name !== '' ? event.name
+        : (toolNames !== null ? (toolNames.get(event.callId) ?? '') : '')
+      const frames = [{ type: 'tool_status', callId: event.callId, name: resolvedName, status: event.status }]
+      // 只有完成的编辑类工具才发 file_edit 帧
+      if (event.status === 'completed' && Array.isArray(event.diffs) && event.diffs.length > 0) {
+        for (const d of event.diffs) {
+          frames.push({
+            type: 'file_edit',
+            path: d.path,
+            oldText: d.oldText,
+            newText: d.newText,
+            tool: resolvedName,
+          })
+        }
+      }
+      return frames
+    }
     case 'Ignored':
       // config_option_update / available_commands_update 等暂无 UI 需求，静默跳过。
       return []
@@ -128,8 +149,9 @@ export function runOpencodePrompt(options) {
     try { onFrame(frame) } catch { /* 客户端断开 */ }
   }
 
+  const toolNames = new Map()
   const emitUpdate = (update) => {
-    for (const frame of updateToFrames(update)) send(frame)
+    for (const frame of updateToFrames(update, toolNames)) send(frame)
   }
 
   const handleLine = (line) => {
