@@ -46,7 +46,7 @@ logLine('commandLine switches appended')
 
 let bridge, server, SshStore, ProviderStore, SettingsStore
 try {
-  ({ bridge, server, SshStore, ProviderStore, SettingsStore, MCPStore } = require('./helpers.cjs'))
+  ({ bridge, server, SshStore, ProviderStore, SettingsStore, MCPStore, ExtensionStore, RemoteWorkspace } = require('./helpers.cjs'))
   logLine('helpers.cjs loaded')
 } catch (e) {
   logLine('FATAL require helpers.cjs: ' + (e && e.stack ? e.stack : e))
@@ -175,8 +175,10 @@ async function boot() {
   const providerStore = new ProviderStore(stateDir)
   const settingsStore = new SettingsStore(stateDir)
   const mcpStore = new MCPStore(stateDir)
+  const extensionStore = new ExtensionStore(stateDir)
+  const remoteWorkspace = new RemoteWorkspace()
 
-  const { api, state } = server.createApp({ root: path.resolve(startRoot), embeddedConfig, sshStore, providerStore, settingsStore, mcpStore })
+  const { api, state } = server.createApp({ root: path.resolve(startRoot), embeddedConfig, sshStore, providerStore, settingsStore, mcpStore, extensionStore, remoteWorkspace })
   logLine('createApp OK root=' + state.root)
 
   // 前端每次 project.open 成功后就记下来，供下次启动恢复

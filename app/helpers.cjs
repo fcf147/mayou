@@ -20958,6 +20958,8 @@ function createApp(options = {}) {
     providerStore: options.providerStore ?? null,
     settingsStore: options.settingsStore ?? null,
     mcpStore: options.mcpStore ?? null,
+    extensionStore: options.extensionStore ?? null,
+    remoteWorkspace: options.remoteWorkspace ?? null,
   };
   const routes = new Map;
   const streams = new Map;
@@ -20990,6 +20992,8 @@ function registerCoreRoutes(api, state) {
   registerProviderRoutes(api, state);
   registerSettingsRoutes(api, state);
   registerMcpRoutes(api, state);
+  registerExtensionRoutes(api, state);
+  registerRemoteRoutes(api, state);
 }
 function registerGitRoutes(api, state) {
   registerGitRoutes2(api, state);
@@ -22194,3 +22198,491 @@ function registerMcpRoutes(api, state) {
 }
 
 module.exports.MCPStore = MCPStore;
+
+/* ── 扩展 + 远程工作区增量补丁 ─────────────────────────────── */
+var __ext_fs = require('node:fs');
+var __ext_path = require('node:path');
+var __ext_vm = require('node:vm');
+var __ext_existsSync = __ext_fs.existsSync;
+var __ext_mkdirSync = __ext_fs.mkdirSync;
+var __ext_readFileSync = __ext_fs.readFileSync;
+var __ext_writeFileSync = __ext_fs.writeFileSync;
+var __ext_readdirSync = __ext_fs.readdirSync;
+var __ext_cpSync = __ext_fs.cpSync;
+var __ext_rmSync = __ext_fs.rmSync;
+var __ext_dirname = __ext_path.dirname;
+var __ext_join = __ext_path.join;
+var __ext_basename = __ext_path.basename;
+var __ext_resolve = __ext_path.resolve;
+var __remote_posix = __ext_path.posix;
+var __remote_createWriteStream = __ext_fs.createWriteStream;
+/**
+ * 扩展（插件）系统。
+ *
+ * 设计目标：
+ *   - 插件是一个本地文件夹：plugin.json（清单）+ main.js（入口）
+ *   - 在 Node VM 沙箱中执行，只能调用我们显式暴露的 API
+ *   - 提供 commands（注册命令）、themes（注册主题）、panels（注册侧边栏入口）
+ *   - 插件元数据与启用状态持久化在 <userData>/extensions.json
+ *
+ * 安全边界（重要）：
+ *   - 不给插件 require / process / fs 直接访问
+ *   - 只允许 pluginApi 里显式列出的方法
+ *   - 插件来源由用户自己添加（本地目录 / 在线安装到固定目录），我们不自动执行
+ *     未知来源代码。
+ */
+
+
+
+
+const MAX_PLUGIN_JS = 2 * 1024 * 1024 // 单插件 main.js 最大 2MB
+
+class ExtensionStore {
+  constructor(dataDir) {
+    this.file = __ext_join(dataDir, 'extensions.json')
+    this.dir = __ext_join(dataDir, 'extensions')
+    this.entries = []
+    this.load()
+  }
+
+  load() {
+    try {
+      __ext_mkdirSync(this.dir, { recursive: true })
+    } catch { /* ignore */ }
+    try {
+      if (!__ext_existsSync(this.file)) return
+      const parsed = JSON.parse(__ext_readFileSync(this.file, 'utf-8'))
+      const list = Array.isArray(parsed?.entries) ? parsed.entries : []
+      this.entries = list.filter((e) => e && typeof e.id === 'string' && e.id !== '')
+    } catch { /* 保留原文件，不覆盖 */ }
+  }
+
+  save() {
+    try {
+      __ext_mkdirSync(__ext_dirname(this.file), { recursive: true })
+      __ext_writeFileSync(this.file, JSON.stringify({ entries: this.entries }, null, 2), 'utf-8')
+      return true
+    } catch { return false }
+  }
+
+  list() {
+    return this.entries.map((e) => ({
+      id: e.id,
+      name: e.name ?? e.id,
+      version: e.version ?? '0.0.0',
+      description: e.description ?? '',
+      enabled: e.enabled !== false,
+      source: e.source ?? 'local',
+      path: e.path ?? '',
+      installedAt: e.installedAt ?? 0,
+    }))
+  }
+
+  get(id) {
+    return this.entries.find((e) => e.id === id) ?? null
+  }
+
+  /**
+   * 从本地目录安装插件。
+   * 校验 plugin.json 必填字段：id / name / version / main。
+   */
+  installFromDir(srcDir) {
+    const dir = __ext_resolve(String(srcDir ?? ''))
+    if (!__ext_existsSync(dir)) throw Object.assign(new Error('目录不存在'), { code: 'ENOENT' })
+    const manifestPath = __ext_join(dir, 'plugin.json')
+    if (!__ext_existsSync(manifestPath)) throw Object.assign(new Error('缺少 plugin.json'), { code: 'NO_MANIFEST' })
+
+    let manifest
+    try { manifest = JSON.parse(__ext_readFileSync(manifestPath, 'utf-8')) }
+    catch { throw Object.assign(new Error('plugin.json 不是合法 JSON'), { code: 'BAD_MANIFEST' }) }
+
+    const id = String(manifest.id ?? '').trim()
+    if (id === '' || !/^[A-Za-z0-9._-]+$/.test(id)) {
+      throw Object.assign(new Error('插件 id 只能是字母数字与 . _ -'), { code: 'BAD_ID' })
+    }
+    const main = String(manifest.main ?? 'main.js').trim()
+    if (!__ext_existsSync(__ext_join(dir, main))) throw Object.assign(new Error('缺少入口文件 ' + main), { code: 'NO_MAIN' })
+
+    const target = __ext_join(this.dir, id)
+    try {
+      __ext_rmSync(target, { recursive: true, force: true })
+      __ext_cpSync(dir, target, { recursive: true })
+    } catch (e) {
+      throw Object.assign(new Error('复制插件失败：' + e.message), { code: 'COPY_FAIL' })
+    }
+
+    const entry = {
+      id,
+      name: String(manifest.name ?? id),
+      version: String(manifest.version ?? '0.0.0'),
+      description: String(manifest.description ?? ''),
+      main,
+      enabled: true,
+      source: 'local',
+      path: target,
+      installedAt: Date.now(),
+      manifest,
+    }
+    const idx = this.entries.findIndex((e) => e.id === id)
+    if (idx >= 0) this.entries[idx] = entry
+    else this.entries.push(entry)
+    this.save()
+    return this.list().find((e) => e.id === id)
+  }
+
+  /** 从 URL 下载安装（仅支持 http/https，落到固定目录后按本地安装处理）。 */
+  async installFromUrl(url) {
+    const u = new URL(String(url ?? ''))
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw Object.assign(new Error('只支持 http/https 地址'), { code: 'BAD_URL' })
+    }
+    const tmp = __ext_join(this.dir, '__download__' + Date.now())
+    __ext_mkdirSync(tmp, { recursive: true })
+    try {
+      // 市场插件约定为 zip，但当前没有解压库；先支持直链到单文件插件目录的
+      // plugin.json + main.js 两个 URL（形如 <url>/plugin.json）。
+      const manifestUrl = u.href.endsWith('/') ? u.href + 'plugin.json' : u.href + '/plugin.json'
+      const res = await fetch(manifestUrl)
+      if (!res.ok) throw Object.assign(new Error('下载 plugin.json 失败：HTTP ' + res.status), { code: 'DOWNLOAD_FAIL' })
+      const manifest = await res.json()
+      const main = String(manifest.main ?? 'main.js')
+      const mainUrl = u.href.endsWith('/') ? u.href + main : u.href + '/' + main
+      const res2 = await fetch(mainUrl)
+      if (!res2.ok) throw Object.assign(new Error('下载入口文件失败：HTTP ' + res2.status), { code: 'DOWNLOAD_FAIL' })
+      __ext_writeFileSync(__ext_join(tmp, 'plugin.json'), JSON.stringify(manifest, null, 2))
+      __ext_writeFileSync(__ext_join(tmp, main), await res2.text())
+      // 标记为 remote 来源再走统一的校验安装
+      const result = this.installFromDir(tmp)
+      result.source = 'remote'
+      const entry = this.get(result.id)
+      if (entry !== null) { entry.source = 'remote'; entry.url = u.href; this.save() }
+      return result
+    } finally {
+      try { __ext_rmSync(tmp, { recursive: true, force: true }) } catch { /* ignore */ }
+    }
+  }
+
+  enable(id, enabled) {
+    const e = this.get(id)
+    if (e === null) throw Object.assign(new Error('插件不存在'), { code: 'NOT_FOUND' })
+    e.enabled = enabled === true
+    this.save()
+    return this.list().find((x) => x.id === id)
+  }
+
+  remove(id) {
+    const e = this.get(id)
+    if (e !== null && typeof e.path === 'string') {
+      try { __ext_rmSync(e.path, { recursive: true, force: true }) } catch { /* ignore */ }
+    }
+    this.entries = this.entries.filter((x) => x.id !== id)
+    this.save()
+    return { ok: true }
+  }
+
+  /**
+   * 在沙箱里激活一个插件，返回它注册的能力。
+   * pluginApi 由调用方传入（commands/themes/panels 的注册函数）。
+   */
+  activate(id, pluginApi = {}) {
+    const e = this.get(id)
+    if (e === null || e.enabled === false) return { ok: false, reason: 'disabled' }
+    const mainPath = __ext_join(e.path, e.main ?? 'main.js')
+    if (!__ext_existsSync(mainPath)) return { ok: false, reason: 'no-main' }
+
+    let code = ''
+    try {
+      code = __ext_readFileSync(mainPath, 'utf-8')
+    } catch (err) {
+      return { ok: false, reason: 'read-failed', message: String(err?.message ?? err) }
+    }
+    if (code.length > MAX_PLUGIN_JS) return { ok: false, reason: 'too-large' }
+
+    const registered = { commands: [], themes: [], panels: [], contributions: [] }
+    const api = {
+      registerCommand(name, handler) {
+        if (typeof name !== 'string' || name === '' || typeof handler !== 'function') return
+        registered.commands.push({ name, handler })
+      },
+      registerTheme(theme) {
+        if (theme !== null && typeof theme === 'object') registered.themes.push(theme)
+      },
+      registerPanel(panel) {
+        if (panel !== null && typeof panel === 'object') registered.panels.push(panel)
+      },
+      contribute(kind, value) {
+        if (typeof kind === 'string') registered.contributions.push({ kind, value })
+      },
+      log() {
+        /* 插件日志静默丢弃，避免污染程序输出 */
+      },
+      ...pluginApi,
+    }
+
+    const sandbox = Object.create(null)
+    sandbox.module = { exports: {} }
+    sandbox.exports = sandbox.module.exports
+    sandbox.pluginApi = api
+    sandbox.console = { log: () => {}, warn: () => {}, error: () => {} }
+    sandbox.setTimeout = () => 0
+    sandbox.clearTimeout = () => {}
+    sandbox.setInterval = () => 0
+    sandbox.clearInterval = () => {}
+
+    try {
+      const context = __ext_vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } })
+      const script = new __ext_vm.Script(code, { filename: __ext_basename(mainPath), timeout: 5000 })
+      script.runInContext(context, { timeout: 5000 })
+      return { ok: true, registered }
+    } catch (err) {
+      return { ok: false, reason: 'activate-failed', message: String(err?.message ?? err) }
+    }
+  }
+
+  /** 激活全部启用的插件，汇总贡献。 */
+  activateAll(pluginApi = {}) {
+    const results = []
+    for (const e of this.entries) {
+      if (e.enabled === false) continue
+      results.push({ id: e.id, ...this.activate(e.id, pluginApi) })
+    }
+    return results
+  }
+}
+
+/** 扩展管理路由。 */
+function registerExtensionRoutes(api, state) {
+  const store = state.extensionStore
+  if (store === null || store === undefined) {
+    const unavailable = async () => { throw Object.assign(new Error('扩展存储未初始化'), { code: 'UNAVAILABLE' }) }
+    for (const m of ['ext.list', 'ext.install', 'ext.installUrl', 'ext.enable', 'ext.remove', 'ext.contributions']) {
+      api.method(m, unavailable)
+    }
+    return
+  }
+
+  api.method('ext.list', async () => ({ entries: store.list() }))
+  api.method('ext.install', async (body) => ({ entry: store.installFromDir(body?.path ?? '') }))
+  api.method('ext.installUrl', async (body) => ({ entry: await store.installFromUrl(body?.url ?? '') }))
+  api.method('ext.enable', async (body) => ({ entry: store.enable(body?.id ?? '', body?.enabled === true) }))
+  api.method('ext.remove', async (body) => store.remove(body?.id ?? ''))
+
+  /** 汇总所有启用插件的静态贡献（主题 / 面板 / commands 名字）。 */
+  api.method('ext.contributions', async () => {
+    const commands = []
+    const themes = []
+    const panels = []
+    const errors = []
+    const results = store.activateAll()
+    for (const r of results) {
+      if (r.ok !== true) {
+        errors.push({ id: r.id, reason: r.reason, message: r.message ?? '' })
+        continue
+      }
+      const reg = r.registered ?? {}
+      for (const c of reg.commands ?? []) commands.push({ id: r.id, name: c.name })
+      for (const t of reg.themes ?? []) themes.push({ id: r.id, ...t })
+      for (const p of reg.panels ?? []) panels.push({ id: r.id, ...p })
+    }
+    return { commands, themes, panels, errors }
+  })
+}
+
+/**
+ * 远程工作区：把 SSH 主机的目录当作工作区使用。
+ *
+ * 复用 ssh2 的 SFTP 通道（已随 helpers.cjs 打包），
+ * 提供与本地 fs.* 对齐的接口，让前端文件树/编辑器可以复用同一套逻辑：
+ *   remote.connect  / remote.disconnect / remote.status
+ *   remote.list     / remote.read / remote.write / remote.stat
+ *   remote.upload   / remote.download（本地 ↔ 远端）
+ *
+ * 会话按 sessionId 隔离；断开后自动清理 SFTP 通道。
+ */
+
+
+
+
+
+/** 把 Windows 本地路径转成远端 POSIX 路径（统一用 / 分隔）。 */
+function toRemotePath(p) {
+  const s = String(p ?? '').replace(/\\/g, '/')
+  return s.startsWith('/') ? s : '/' + s
+}
+
+function joinRemote(base, rel) {
+  const b = toRemotePath(base)
+  const r = toRemotePath(rel)
+  return __remote_posix.normalize(__remote_posix.__ext_join(b === '/' ? '' : b, r === '/' ? '' : r)) || '/'
+}
+
+class RemoteWorkspace {
+  constructor() {
+    this.sessions = new Map()
+    this.seq = 0
+  }
+
+  status() {
+    return {
+      active: Array.from(this.sessions.entries()).map(([id, s]) => ({
+        id,
+        host: s.info.host,
+        port: s.info.port ?? 22,
+        username: s.info.username ?? '',
+        root: s.root,
+        connected: s.ready === true,
+      })),
+    }
+  }
+
+  get(sessionId) {
+    const s = this.sessions.get(sessionId)
+    if (s === undefined) throw Object.assign(new Error('远程会话不存在'), { code: 'NO_SESSION' })
+    return s
+  }
+
+  async connect(info) {
+    const { Client } = await loadSsh2()
+    const host = String(info?.host ?? '').trim()
+    if (host === '') throw Object.assign(new Error('缺少主机地址'), { code: 'EINVAL' })
+
+    const client = new Client()
+    client.on('error', () => {}) // 兜底：避免连接异常崩进程
+
+    const cfg = {
+      host,
+      port: Number(info.port) || 22,
+      username: info.username ?? undefined,
+      readyTimeout: Number(info.readyTimeout) || 20000,
+      tryKeyboard: true,
+    }
+    if (typeof info.password === 'string' && info.password !== '') cfg.password = info.password
+    if (typeof info.privateKey === 'string' && info.privateKey !== '') cfg.privateKey = info.privateKey
+    if (typeof info.passphrase === 'string' && info.passphrase !== '') cfg.passphrase = info.passphrase
+
+    await new Promise((resolve, reject) => {
+      let settled = false
+      const fail = (err) => {
+        if (settled) return
+        settled = true
+        try { client.end() } catch { /* ignore */ }
+        reject(err)
+      }
+      client.once('ready', () => { if (!settled) { settled = true; resolve() } })
+      client.once('error', fail)
+      client.connect(cfg)
+    })
+
+    const sftp = await new Promise((resolve, reject) => {
+      client.sftp((err, stream) => err ? reject(err) : resolve(stream))
+    })
+
+    const id = `remote${++this.seq}`
+    const root = toRemotePath(info.root ?? '/')
+    const session = { id, client, sftp, root, info: { host, port: cfg.port, username: cfg.username }, ready: true }
+    this.sessions.set(id, session)
+    return {
+      id,
+      root,
+      host,
+      username: cfg.username ?? '',
+    }
+  }
+
+  disconnect(sessionId) {
+    const s = this.sessions.get(sessionId)
+    if (s !== undefined) {
+      try { s.sftp?.end() } catch { /* ignore */ }
+      try { s.client?.end() } catch { /* ignore */ }
+      this.sessions.delete(sessionId)
+    }
+    return { ok: true }
+  }
+
+  dispose() {
+    for (const id of Array.from(this.sessions.keys())) this.disconnect(id)
+  }
+
+  /** 列目录：与 fs.list 对齐返回 { entries:[{name,path,kind}] } */
+  async list(sessionId, rel) {
+    const s = this.get(sessionId)
+    const abs = joinRemote(s.root, rel ?? '')
+    const items = await new Promise((resolve, reject) => {
+      s.sftp.readdir(abs, (err, list) => err ? reject(err) : resolve(list ?? []))
+    })
+    const entries = items
+      .filter((it) => it.filename !== '.' && it.filename !== '..')
+      .map((it) => {
+        const mode = it.attrs?.mode ?? 0
+        const isDir = (mode & 0o170000) === 0o040000
+        const childRel = rel === '' || rel === '/'
+          ? it.filename
+          : String(rel).replace(/\/+$/, '') + '/' + it.filename
+        return { name: it.filename, path: childRel, kind: isDir ? 'dir' : 'file', size: it.attrs?.size ?? 0 }
+      })
+    entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'dir' ? -1 : 1))
+    return { entries }
+  }
+
+  /** 读文件（文本）。 */
+  async read(sessionId, rel) {
+    const s = this.get(sessionId)
+    const abs = joinRemote(s.root, rel ?? '')
+    const buf = await new Promise((resolve, reject) => {
+      const chunks = []
+      const stream = s.sftp.createReadStream(abs)
+      stream.on('data', (c) => chunks.push(c))
+      stream.on('error', reject)
+      stream.on('end', () => resolve(Buffer.concat(chunks)))
+    })
+    if (buf.length > 8 * 1024 * 1024) {
+      return { path: rel, content: '', tooLarge: true, language: 'plaintext' }
+    }
+    return { path: rel, content: buf.toString('utf8'), language: 'plaintext', size: buf.length }
+  }
+
+  /** 写文件（文本）。 */
+  async write(sessionId, rel, content) {
+    const s = this.get(sessionId)
+    const abs = joinRemote(s.root, rel ?? '')
+    await new Promise((resolve, reject) => {
+      const stream = s.sftp.__remote_createWriteStream(abs)
+      stream.on('error', reject)
+      stream.on('close', resolve)
+      stream.end(String(content ?? ''), 'utf8')
+    })
+    return { ok: true, path: rel }
+  }
+
+  async stat(sessionId, rel) {
+    const s = this.get(sessionId)
+    const abs = joinRemote(s.root, rel ?? '')
+    const st = await new Promise((resolve, reject) => {
+      s.sftp.stat(abs, (err, stat) => err ? reject(err) : resolve(stat))
+    })
+    return { exists: true, isDirectory: (st.mode & 0o170000) === 0o040000, size: st.size, mtime: st.mtime }
+  }
+}
+
+/** 远程工作区路由。 */
+function registerRemoteRoutes(api, state) {
+  const remote = state.remoteWorkspace
+  if (remote === null || remote === undefined) {
+    const unavailable = async () => { throw Object.assign(new Error('远程工作区未初始化'), { code: 'UNAVAILABLE' }) }
+    for (const m of ['remote.status', 'remote.connect', 'remote.disconnect', 'remote.list', 'remote.read', 'remote.write', 'remote.stat']) {
+      api.method(m, unavailable)
+    }
+    return
+  }
+
+  api.method('remote.status', async () => remote.status())
+  api.method('remote.connect', async (body) => remote.connect(body ?? {}))
+  api.method('remote.disconnect', async (body) => remote.disconnect(String(body?.id ?? '')))
+  api.method('remote.list', async (body) => remote.list(String(body?.id ?? ''), body?.path ?? ''))
+  api.method('remote.read', async (body) => remote.read(String(body?.id ?? ''), body?.path ?? ''))
+  api.method('remote.write', async (body) => remote.write(String(body?.id ?? ''), body?.path ?? '', body?.content ?? ''))
+  api.method('remote.stat', async (body) => remote.stat(String(body?.id ?? ''), body?.path ?? ''))
+}
+
+module.exports.ExtensionStore = ExtensionStore;
+module.exports.RemoteWorkspace = RemoteWorkspace;

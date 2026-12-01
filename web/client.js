@@ -231,6 +231,7 @@ const DICT_ZH = {
   'activity.search': '搜索',
   'activity.git': '源代码管理',
   'activity.ssh': 'SSH 远程',
+  'activity.remote': '远程工作区',
   'activity.terminal': '终端',
   'activity.chat': '码友 AI 助手',
   'activity.collapseChat': '收起 AI 面板',
@@ -500,6 +501,7 @@ const DICT_EN = {
   'activity.search': 'Search',
   'activity.git': 'Source control',
   'activity.ssh': 'SSH',
+  'activity.remote': 'Remote Workspace',
   'activity.terminal': 'Terminal',
   'activity.chat': 'Gufa AI',
   'activity.collapseChat': 'Collapse AI panel',
@@ -11558,6 +11560,29 @@ const GUFA_MCP_CSS = `
 .gufa-mcp-label{display:block;font-size:11px;color:var(--gufa-text-dim);margin-bottom:4px}
 .gufa-mcp-input{width:100%;box-sizing:border-box}
 .gufa-mcp-editor-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+
+/* ── 扩展 / 远程面板 ─────────────────────────────────────────── */
+.gufa-ext-install{display:flex;flex-direction:column;gap:8px}
+.gufa-ext-install-row{display:flex;gap:8px;align-items:center}
+.gufa-ext-install-row .gufa-input{flex:1}
+.gufa-ext-list{display:flex;flex-direction:column;gap:8px}
+.gufa-ext-item{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--gufa-border);
+  border-radius:8px;background:var(--gufa-layer2)}
+.gufa-ext-main{flex:1;min-width:0}
+.gufa-ext-name{font-size:13px;color:var(--gufa-text);font-weight:600}
+.gufa-ext-name small{color:var(--gufa-text-dim);font-weight:400}
+.gufa-ext-desc{font-size:11px;color:var(--gufa-text-dim);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gufa-ext-src{font-size:10px;color:var(--gufa-text-dim);margin-top:2px}
+.gufa-remote-panel{display:flex;flex-direction:column;height:100%;overflow:hidden}
+.gufa-remote-empty{padding:24px 16px;color:var(--gufa-text-dim);font-size:12px;text-align:center;
+  display:flex;flex-direction:column;gap:12px;align-items:center}
+.gufa-remote-bar{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--gufa-border);
+  font:11px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--gufa-text-dim)}
+.gufa-remote-bar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gufa-remote-list{flex:1;overflow-y:auto;padding:6px}
+.gufa-remote-entry{display:flex;align-items:center;gap:7px;width:100%;padding:6px 8px;border:0;border-radius:6px;
+  background:transparent;color:var(--gufa-text);font:inherit;font-size:12px;text-align:left}
+.gufa-remote-entry:hover{background:var(--gufa-hover)}
 `
 const GUFA_SETTINGS_CSS_58 = `
 .gufa-set-backdrop{position:fixed;inset:0;z-index:2147483300;display:flex;align-items:center;justify-content:center;
@@ -11604,6 +11629,7 @@ const GUFA_SETTINGS_SECTIONS = [
   { id: 'editor', label: '编辑器', icon: 'code' },
   { id: 'ai', label: 'AI', icon: 'sparkles' },
   { id: 'mcp', label: 'MCP', icon: 'plug' },
+  { id: 'extensions', label: '扩展', icon: 'extensions' },
   { id: 'terminal', label: '终端', icon: 'terminal' },
   { id: 'files', label: '文件', icon: 'files' },
   { id: 'notifications', label: '通知', icon: 'bell' },
@@ -11859,6 +11885,197 @@ G.McpPanel = function McpPanel() {
   )
 }
 
+/**
+ * 扩展管理面板：安装（本地目录 / URL）、启用/禁用、删除、查看贡献。
+ */
+G.ExtensionPanel = function ExtensionPanel() {
+  const [entries, setEntries] = useState([])
+  const [contrib, setContrib] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState('')
+  const [dirInput, setDirInput] = useState('')
+  const [urlInput, setUrlInput] = useState('')
+
+  const load = useCallback(async () => {
+    setError('')
+    try {
+      const r = await G.api('ext.list')
+      setEntries(Array.isArray(r?.value?.entries) ? r.value.entries : [])
+      const c = await G.api('ext.contributions')
+      setContrib(c?.value ?? null)
+    } catch (e) {
+      setError(G.errorText(e))
+    }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  const install = async (kind) => {
+    setError('')
+    setBusy(kind)
+    try {
+      if (kind === 'dir') await G.api('ext.install', { path: dirInput.trim() })
+      else await G.api('ext.installUrl', { url: urlInput.trim() })
+      setDirInput(''); setUrlInput('')
+      await load()
+    } catch (e) {
+      setError(G.errorText(e))
+    } finally { setBusy('') }
+  }
+  const toggle = async (e) => {
+    try {
+      await G.api('ext.enable', { id: e.id, enabled: e.enabled === false })
+      await load()
+    } catch (err) { setError(G.errorText(err)) }
+  }
+  const remove = async (e) => {
+    try {
+      await G.api('ext.remove', { id: e.id })
+      await load()
+    } catch (err) { setError(G.errorText(err)) }
+  }
+
+  return h(
+    'div',
+    null,
+    h('div', { className: 'gufa-set-section-title' }, '扩展'),
+    h('div', { className: 'gufa-set-note', style: { marginBottom: 12 } },
+      '扩展在本地沙箱中运行，只能调用程序提供的 API。从可信来源安装。'),
+    error !== '' ? h('div', { className: 'gufa-error-banner' }, error) : null,
+
+    h('div', { className: 'gufa-ext-install' },
+      h('div', { className: 'gufa-ext-install-row' },
+        h('input', {
+          className: 'gufa-input', placeholder: '本地插件目录（绝对路径）', value: dirInput,
+          onChange: (e) => setDirInput(e.target.value),
+        }),
+        h('button', {
+          type: 'button', className: 'gufa-set-btn gufa-set-btn-primary',
+          disabled: busy !== '', onClick: () => void install('dir'),
+        }, busy === 'dir' ? '安装中…' : '从目录安装'),
+      ),
+      h('div', { className: 'gufa-ext-install-row' },
+        h('input', {
+          className: 'gufa-input', placeholder: '插件 URL（含 plugin.json 的目录）', value: urlInput,
+          onChange: (e) => setUrlInput(e.target.value),
+        }),
+        h('button', {
+          type: 'button', className: 'gufa-set-btn',
+          disabled: busy !== '', onClick: () => void install('url'),
+        }, busy === 'url' ? '安装中…' : '从 URL 安装'),
+      ),
+    ),
+
+    entries.length === 0
+      ? h('div', { className: 'gufa-set-note', style: { marginTop: 12 } }, '还没有安装扩展。')
+      : h('div', { className: 'gufa-ext-list', style: { marginTop: 12 } },
+          ...entries.map((e) => h('div', { className: 'gufa-ext-item', key: e.id },
+            h('div', { className: 'gufa-ext-main' },
+              h('div', { className: 'gufa-ext-name' }, e.name + '  ' + h('small', null, 'v' + e.version)),
+              h('div', { className: 'gufa-ext-desc' }, e.description || e.id),
+              h('div', { className: 'gufa-ext-src' }, e.source === 'remote' ? '在线安装' : '本地目录'),
+            ),
+            h('button', { type: 'button', className: 'gufa-set-btn', onClick: () => void toggle(e) },
+              e.enabled === false ? '启用' : '禁用'),
+            h('button', { type: 'button', className: 'gufa-set-btn', onClick: () => void remove(e) }, '删除'),
+          )),
+        ),
+
+    contrib !== null
+      ? h('div', { className: 'gufa-set-note', style: { marginTop: 14 } },
+          '已注册：' + (contrib.commands?.length ?? 0) + ' 个命令、' +
+          (contrib.themes?.length ?? 0) + ' 个主题、' +
+          (contrib.panels?.length ?? 0) + ' 个面板' +
+          ((contrib.errors?.length ?? 0) > 0 ? '；' + contrib.errors.length + ' 个插件加载失败' : ''))
+      : null,
+  )
+}
+
+/**
+ * 远程工作区面板：连接 SSH 主机，浏览远端文件（SFTP）。
+ */
+G.RemotePanel = function RemotePanel(props) {
+  const [sessions, setSessions] = useState([])
+  const [activeId, setActiveId] = useState('')
+  const [entries, setEntries] = useState([])
+  const [cwd, setCwd] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const r = await G.api('remote.status')
+      setSessions(Array.isArray(r?.value?.active) ? r.value.active : [])
+    } catch { /* ignore */ }
+  }, [])
+  useEffect(() => { void refreshStatus() }, [refreshStatus])
+
+  const connect = async () => {
+    setError(''); setBusy(true)
+    try {
+      const hosts = await G.api('ssh.hosts')
+      const list = hosts?.value?.hosts ?? []
+      if (list.length === 0) { setError('请先在「SSH 远程」里添加主机'); return }
+      const h = list[0]
+      const r = await G.api('remote.connect', {
+        host: h.host, port: h.port ?? 22, username: h.user ?? '',
+        password: h.password ?? '', root: '/',
+      })
+      if (r?.value?.id) {
+        setActiveId(r.value.id)
+        setCwd(r.value.root ?? '/')
+        await refreshStatus()
+      }
+    } catch (e) { setError(G.errorText(e)) }
+    finally { setBusy(false) }
+  }
+
+  const listDir = async (path) => {
+    setError('')
+    try {
+      const r = await G.api('remote.list', { id: activeId, path })
+      setEntries(Array.isArray(r?.value?.entries) ? r.value.entries : [])
+      setCwd(path)
+    } catch (e) { setError(G.errorText(e)) }
+  }
+  useEffect(() => {
+    if (activeId !== '') void listDir(cwd || '/')
+  }, [activeId])
+
+  return h(
+    'div',
+    { className: 'gufa-remote-panel' },
+    h('div', { className: 'gufa-panel-head' },
+      h('span', { className: 'gufa-panel-head-title' }, '远程工作区')),
+    error !== '' ? h('div', { className: 'gufa-error-banner' }, error) : null,
+    activeId === ''
+      ? h('div', { className: 'gufa-remote-empty' },
+          h('div', null, '通过 SSH 连接远端，浏览并编辑远程文件。'),
+          h('button', {
+            type: 'button', className: 'gufa-set-btn gufa-set-btn-primary',
+            disabled: busy, onClick: () => void connect(),
+          }, busy ? '连接中…' : '连接第一个 SSH 主机'),
+        )
+      : h('div', null,
+          h('div', { className: 'gufa-remote-bar' },
+            h('span', null, cwd || '/'),
+            h('button', {
+              type: 'button', className: 'gufa-set-btn',
+              onClick: () => { setActiveId(''); void G.api('remote.disconnect', { id: activeId }); void refreshStatus() },
+            }, '断开'),
+          ),
+          h('div', { className: 'gufa-remote-list' },
+            ...entries.map((e) => h('button', {
+              type: 'button', className: 'gufa-remote-entry', key: e.path,
+              onClick: () => void listDir(e.path),
+            },
+              h(G.Icon, { name: e.kind === 'dir' ? 'folder' : 'file', size: 13 }),
+              h('span', null, e.name + (e.kind === 'dir' ? '/' : '')),
+            )),
+          ),
+        ),
+  )
+}
+
 G.SettingsDialog = function SettingsDialog(props) {
   const h = G.h
   const [all, setAll] = useState(null)
@@ -11987,6 +12204,10 @@ G.SettingsDialog = function SettingsDialog(props) {
 
     if (section === 'mcp') {
       return h(G.McpPanel)
+    }
+
+    if (section === 'extensions') {
+      return h(G.ExtensionPanel)
     }
 
     if (section === 'ai') {
@@ -18539,6 +18760,7 @@ G.GufaApp = function GufaApp(props) {
     { id: 'search', icon: 'search', label: t('activity.search'), onClick: () => { patchUi({ view: 'search', sidebarOpen: true }); G.bus.emit('search:focus') } },
     { id: 'git', icon: 'git', label: t('activity.git'), badge: gitStatus?.changes?.length ?? 0, onClick: () => { patchUi({ view: 'git', sidebarOpen: true }); setGitRefreshToken((token) => token + 1) } },
     { id: 'ssh', icon: 'server', label: t('activity.ssh'), onClick: () => { patchUi({ view: 'ssh', sidebarOpen: true }); setSshRefreshToken((token) => token + 1) } },
+    { id: 'remote', icon: 'folder', label: t('activity.remote'), onClick: () => patchUi({ view: 'remote', sidebarOpen: true }) },
     { id: 'terminal', icon: 'terminal', label: t('activity.terminal'), active: ui.terminalOpen, onClick: () => patchUi({ terminalOpen: !ui.terminalOpen }) },
   ]
 
@@ -18584,6 +18806,8 @@ G.GufaApp = function GufaApp(props) {
       })),
     h('div', { key: 'ssh', style: { display: ui.view === 'ssh' ? 'flex' : 'none', flex: '1 1 auto', minHeight: 0, flexDirection: 'column' } },
       h(G.SshPanel, { refreshToken: sshRefreshToken, onConnect: connectSsh })),
+    h('div', { key: 'remote', style: { display: ui.view === 'remote' ? 'flex' : 'none', flex: '1 1 auto', minHeight: 0, flexDirection: 'column' } },
+      h(G.RemotePanel)),
   )
 
   const editorTabs =

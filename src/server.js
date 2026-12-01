@@ -20,6 +20,8 @@ import { registerFsRoutes } from './routes-fs.js'
 import { registerProviderRoutes } from './routes-providers.js'
 import { registerSettingsRoutes } from './routes-settings.js'
 import { registerMcpRoutes } from './routes-mcp.js'
+import { registerExtensionRoutes } from './routes-extensions.js'
+import { registerRemoteRoutes } from './routes-remote.js'
 import {
   registerProjectRoutes,
   registerGitRoutes2,
@@ -44,6 +46,8 @@ export function createApp(options = {}) {
     providerStore: options.providerStore ?? null,
     settingsStore: options.settingsStore ?? null,
     mcpStore: options.mcpStore ?? null,
+    extensionStore: options.extensionStore ?? null,
+    remoteWorkspace: options.remoteWorkspace ?? null,
   }
 
   const routes = new Map()
@@ -98,6 +102,8 @@ export function registerCoreRoutes(api, state) {
   registerProviderRoutes(api, state)
   registerSettingsRoutes(api, state)
   registerMcpRoutes(api, state)
+  registerExtensionRoutes(api, state)
+  registerRemoteRoutes(api, state)
 }
 
 /* ── git ───────────────────────────────────────────────────────────────── */
