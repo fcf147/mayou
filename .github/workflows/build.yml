@@ -112,6 +112,8 @@ jobs:
       - name: 组装桌面版目录（含 bun 编译 helpers.cjs）
         shell: bash
         env:
+          # build-desktop.sh 里 BUN 默认值是本机硬编码路径，CI 里必须覆盖成 PATH 里的 bun
+          BUN: bun
           ELECTRON_ZIP: ${{ github.workspace }}/electron.zip
         run: ./scripts/build-desktop.sh
 

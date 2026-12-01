@@ -1,0 +1,13 @@
+﻿2026-12-01T07:26:31.1680804Z ##[group]Run ./scripts/build-desktop.sh
+2026-12-01T07:26:31.1681138Z [36;1m./scripts/build-desktop.sh[0m
+2026-12-01T07:26:31.1691480Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-12-01T07:26:31.1691815Z env:
+2026-12-01T07:26:31.1691966Z   BUN_VERSION: 1.4.4
+2026-12-01T07:26:31.1692147Z   ELECTRON_VERSION: 44.7.0
+2026-12-01T07:26:31.1692336Z   OPENCODE_REPO: anomalyco/opencode
+2026-12-01T07:26:31.1692541Z   SEVENZIP_VERSION: 24.09
+2026-12-01T07:26:31.1692740Z   ELECTRON_ZIP: D:\a\mayou\mayou/electron.zip
+2026-12-01T07:26:31.1692960Z ##[endgroup]
+2026-12-01T07:26:31.5139565Z [1/6] 主进程 CJS bundle
+2026-12-01T07:26:31.5323551Z ./scripts/build-desktop.sh: line 32: /d/Desktop/self_codebuddy/.tools/node_modules/.pnpm/bun@1.4.4/node_modules/bun/bin/bun.exe: No such file or directory
+2026-12-01T07:26:31.5377298Z ##[error]Process completed with exit code 127.

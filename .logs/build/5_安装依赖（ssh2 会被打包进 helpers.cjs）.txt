@@ -1,0 +1,113 @@
+﻿2026-12-01T07:25:08.1586409Z ##[group]Run corepack enable
+2026-12-01T07:25:08.1586755Z [36;1mcorepack enable[0m
+2026-12-01T07:25:08.1586985Z [36;1mcorepack prepare pnpm@9 --activate[0m
+2026-12-01T07:25:08.1587247Z [36;1mpnpm install --frozen-lockfile[0m
+2026-12-01T07:25:08.1602117Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-12-01T07:25:08.1602425Z env:
+2026-12-01T07:25:08.1602579Z   BUN_VERSION: 1.4.4
+2026-12-01T07:25:08.1602742Z   ELECTRON_VERSION: 44.7.0
+2026-12-01T07:25:08.1602937Z   OPENCODE_REPO: anomalyco/opencode
+2026-12-01T07:25:08.1603154Z   SEVENZIP_VERSION: 24.09
+2026-12-01T07:25:08.1603343Z ##[endgroup]
+2026-12-01T07:25:14.6422884Z Preparing pnpm@9 for immediate activation...
+2026-12-01T07:25:24.3113092Z Lockfile is up to date, resolution step is skipped
+2026-12-01T07:25:24.3191636Z Progress: resolved 1, reused 0, downloaded 0, added 0
+2026-12-01T07:25:24.3292493Z Packages: +11
+2026-12-01T07:25:24.3316852Z +++++++++++
+2026-12-01T07:25:24.8432914Z Progress: resolved 11, reused 0, downloaded 11, added 11, done
+2026-12-01T07:25:24.8554741Z .../node_modules/cpu-features install$ node buildcheck.js > buildcheck.gypi && node-gyp rebuild
+2026-12-01T07:25:31.7898713Z .../node_modules/cpu-features install: D:\a\mayou\mayou\node_modules\.pnpm\cpu-features@0.0.10\node_modules\cpu-features>if not defined npm_config_node_gyp (node "C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node-gyp-bin\\..\node_modules\node-gyp\bin\node-gyp.js" rebuild )  else (node "C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\bin\node-gyp.js" rebuild ) 
+2026-12-01T07:25:31.8379315Z .../node_modules/cpu-features install: gyp info it worked if it ends with ok
+2026-12-01T07:25:31.8381469Z .../node_modules/cpu-features install: gyp info using node-gyp@10.3.1
+2026-12-01T07:25:31.8383888Z .../node_modules/cpu-features install: gyp info using node@22.23.5 | win32 | x64
+2026-12-01T07:25:32.7407194Z .../node_modules/cpu-features install: gyp info find Python using Python version 3.15.2 found at "C:\hostedtoolcache\windows\Python\3.15.2\x64\python.exe"
+2026-12-01T07:25:32.8868397Z .../node_modules/cpu-features install: gyp http GET https://nodejs.org/download/release/v22.23.5/node-v22.23.5-headers.tar.gz
+2026-12-01T07:25:32.9805429Z .../node_modules/cpu-features install: gyp http 200 https://nodejs.org/download/release/v22.23.5/node-v22.23.5-headers.tar.gz
+2026-12-01T07:26:13.3135666Z .../node_modules/cpu-features install: gyp http GET https://nodejs.org/download/release/v22.23.5/SHASUMS256.txt
+2026-12-01T07:26:13.3146773Z .../node_modules/cpu-features install: gyp http GET https://nodejs.org/download/release/v22.23.5/win-x64/node.lib
+2026-12-01T07:26:13.3341516Z .../node_modules/cpu-features install: gyp http 200 https://nodejs.org/download/release/v22.23.5/SHASUMS256.txt
+2026-12-01T07:26:13.3573170Z .../node_modules/cpu-features install: gyp http 200 https://nodejs.org/download/release/v22.23.5/win-x64/node.lib
+2026-12-01T07:26:21.6780157Z .../node_modules/cpu-features install: gyp ERR! find VS 
+2026-12-01T07:26:21.6781071Z .../node_modules/cpu-features install: gyp ERR! find VS msvs_version not set from command line or npm config
+2026-12-01T07:26:21.6782206Z .../node_modules/cpu-features install: gyp ERR! find VS VCINSTALLDIR not set, not running in VS Command Prompt
+2026-12-01T07:26:21.6783548Z .../node_modules/cpu-features install: gyp ERR! find VS could not use PowerShell to find Visual Studio 2017 or newer, try re-running with '--loglevel silly' for more details.
+2026-12-01T07:26:21.6784182Z .../node_modules/cpu-features install: gyp ERR! find VS 
+2026-12-01T07:26:21.6785258Z .../node_modules/cpu-features install: gyp ERR! find VS Failure details: RangeError [ERR_CHILD_PROCESS_STDIO_MAXB
+2026-12-01T07:26:21.6786529Z .../node_modules/cpu-features install: gyp ERR! find VS unknown version "undefined" found at "C:\Program Files\Microsoft Visual Studio\18\Enterprise"
+2026-12-01T07:26:21.6787378Z .../node_modules/cpu-features install: gyp ERR! find VS could not find a version of Visual Studio 2017 or newer to use
+2026-12-01T07:26:21.6791622Z .../node_modules/cpu-features install: gyp ERR! find VS not looking for VS2017 as it is only supported up to Node.js 21
+2026-12-01T07:26:21.6792560Z .../node_modules/cpu-features install: gyp ERR! find VS not looking for VS2017 as it is only supported up to Node.js 21
+2026-12-01T07:26:21.6793441Z .../node_modules/cpu-features install: gyp ERR! find VS not looking for VS2017 as it is only supported up to Node.js 21
+2026-12-01T07:26:21.6794345Z .../node_modules/cpu-features install: gyp ERR! find VS not looking for VS2015 as it is only supported up to Node.js 18
+2026-12-01T07:26:21.6795218Z .../node_modules/cpu-features install: gyp ERR! find VS not looking for VS2013 as it is only supported up to Node.js 8
+2026-12-01T07:26:21.6795891Z .../node_modules/cpu-features install: gyp ERR! find VS 
+2026-12-01T07:26:21.6796525Z .../node_modules/cpu-features install: gyp ERR! find VS **************************************************************
+2026-12-01T07:26:21.6797133Z .../node_modules/cpu-features install: gyp ERR! find VS You need to install the latest version of Visual Studio
+2026-12-01T07:26:21.6798430Z .../node_modules/cpu-features install: gyp ERR! find VS including the "Desktop development with C++" workload.
+2026-12-01T07:26:21.6799401Z .../node_modules/cpu-features install: gyp ERR! find VS For more information consult the documentation at:
+2026-12-01T07:26:21.6800201Z .../node_modules/cpu-features install: gyp ERR! find VS https://github.com/nodejs/node-gyp#on-windows
+2026-12-01T07:26:21.6800971Z .../node_modules/cpu-features install: gyp ERR! find VS **************************************************************
+2026-12-01T07:26:21.6801562Z .../node_modules/cpu-features install: gyp ERR! find VS 
+2026-12-01T07:26:21.6802029Z .../node_modules/cpu-features install: gyp ERR! configure error 
+2026-12-01T07:26:21.6804593Z .../node_modules/cpu-features install: gyp ERR! stack Error: Could not find any Visual Studio installation to use
+2026-12-01T07:26:21.6805923Z .../node_modules/cpu-features install: gyp ERR! stack at VisualStudioFinder.fail (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\lib\find-visualstudio.js:118:11)
+2026-12-01T07:26:21.6807648Z .../node_modules/cpu-features install: gyp ERR! stack at VisualStudioFinder.findVisualStudio (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\lib\find-visualstudio.js:74:17)
+2026-12-01T07:26:21.6809122Z .../node_modules/cpu-features install: gyp ERR! stack at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+2026-12-01T07:26:21.6810833Z .../node_modules/cpu-features install: gyp ERR! stack at async createBuildDir (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\lib\configure.js:112:18)
+2026-12-01T07:26:21.6812519Z .../node_modules/cpu-features install: gyp ERR! stack at async run (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\bin\node-gyp.js:81:18)
+2026-12-01T07:26:21.6813731Z .../node_modules/cpu-features install: gyp ERR! System Windows_NT 10.0.26100
+2026-12-01T07:26:21.6814904Z .../node_modules/cpu-features install: gyp ERR! command "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\runneradmin\\AppData\\Local\\node\\corepack\\v1\\pnpm\\9.15.9\\dist\\node_modules\\node-gyp\\bin\\node-gyp.js" "rebuild"
+2026-12-01T07:26:21.6816774Z .../node_modules/cpu-features install: gyp ERR! cwd D:\a\mayou\mayou\node_modules\.pnpm\cpu-features@0.0.10\node_modules\cpu-features
+2026-12-01T07:26:21.6817598Z .../node_modules/cpu-features install: gyp ERR! node -v v22.23.5
+2026-12-01T07:26:21.6818088Z .../node_modules/cpu-features install: gyp ERR! node-gyp -v v10.3.1
+2026-12-01T07:26:21.6818667Z .../node_modules/cpu-features install: gyp ERR! not ok 
+2026-12-01T07:26:21.6943358Z .../node_modules/cpu-features install: Failed
+2026-12-01T07:26:21.6982307Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install$ node install.js
+2026-12-01T07:26:21.7575357Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: D:\a\mayou\mayou\node_modules\.pnpm\ssh2@1.17.0\node_modules\ssh2\lib\protocol\crypto>if not defined npm_config_node_gyp (node "C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node-gyp-bin\\..\node_modules\node-gyp\bin\node-gyp.js" --target=v22.23.5 --real_openssl_major=3 rebuild )  else (node "C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\bin\node-gyp.js" --target=v22.23.5 --real_openssl_major=3 rebuild ) 
+2026-12-01T07:26:21.8097281Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp info it worked if it ends with ok
+2026-12-01T07:26:21.8098278Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp info using node-gyp@10.3.1
+2026-12-01T07:26:21.8100150Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp info using node@22.23.5 | win32 | x64
+2026-12-01T07:26:21.9033321Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp info find Python using Python version 3.15.2 found at "C:\hostedtoolcache\windows\Python\3.15.2\x64\python.exe"
+2026-12-01T07:26:23.1780697Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS 
+2026-12-01T07:26:23.1782003Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS msvs_version not set from command line or npm config
+2026-12-01T07:26:23.1787448Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS VCINSTALLDIR not set, not running in VS Command Prompt
+2026-12-01T07:26:23.1788703Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS could not use PowerShell to find Visual Studio 2017 or newer, try re-running with '--loglevel silly' for more details.
+2026-12-01T07:26:23.1789847Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS 
+2026-12-01T07:26:23.1790564Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS Failure details: RangeError [ERR_CHILD_PROCESS_STDIO_MAXB
+2026-12-01T07:26:23.1792645Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS unknown version "undefined" found at "C:\Program Files\Microsoft Visual Studio\18\Enterprise"
+2026-12-01T07:26:23.1793745Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS could not find a version of Visual Studio 2017 or newer to use
+2026-12-01T07:26:23.1794770Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS not looking for VS2017 as it is only supported up to Node.js 21
+2026-12-01T07:26:23.1796091Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS not looking for VS2017 as it is only supported up to Node.js 21
+2026-12-01T07:26:23.1797196Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS not looking for VS2017 as it is only supported up to Node.js 21
+2026-12-01T07:26:23.1807072Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS not looking for VS2015 as it is only supported up to Node.js 18
+2026-12-01T07:26:23.1808323Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS not looking for VS2013 as it is only supported up to Node.js 8
+2026-12-01T07:26:23.1809248Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS 
+2026-12-01T07:26:23.1811636Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS **************************************************************
+2026-12-01T07:26:23.1812703Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS You need to install the latest version of Visual Studio
+2026-12-01T07:26:23.1813571Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS including the "Desktop development with C++" workload.
+2026-12-01T07:26:23.1814494Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS For more information consult the documentation at:
+2026-12-01T07:26:23.1815299Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS https://github.com/nodejs/node-gyp#on-windows
+2026-12-01T07:26:23.1815829Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS **************************************************************
+2026-12-01T07:26:23.1816466Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! find VS 
+2026-12-01T07:26:23.1816790Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! configure error 
+2026-12-01T07:26:23.1817244Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! stack Error: Could not find any Visual Studio installation to use
+2026-12-01T07:26:23.1818031Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! stack at VisualStudioFinder.fail (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\lib\find-visualstudio.js:118:11)
+2026-12-01T07:26:23.1819064Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! stack at VisualStudioFinder.findVisualStudio (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\lib\find-visualstudio.js:74:17)
+2026-12-01T07:26:23.1819960Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! stack at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+2026-12-01T07:26:23.1820757Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! stack at async createBuildDir (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\lib\configure.js:112:18)
+2026-12-01T07:26:23.1821638Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! stack at async run (C:\Users\runneradmin\AppData\Local\node\corepack\v1\pnpm\9.15.9\dist\node_modules\node-gyp\bin\node-gyp.js:81:18)
+2026-12-01T07:26:23.1822257Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! System Windows_NT 10.0.26100
+2026-12-01T07:26:23.1823087Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! command "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\runneradmin\\AppData\\Local\\node\\corepack\\v1\\pnpm\\9.15.9\\dist\\node_modules\\node-gyp\\bin\\node-gyp.js" "--target=v22.23.5" "--real_openssl_major=3" "rebuild"
+2026-12-01T07:26:23.1824469Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! cwd D:\a\mayou\mayou\node_modules\.pnpm\ssh2@1.17.0\node_modules\ssh2\lib\protocol\crypto
+2026-12-01T07:26:23.1825196Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! node -v v22.23.5
+2026-12-01T07:26:23.1825547Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! node-gyp -v v10.3.1
+2026-12-01T07:26:23.1825873Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: gyp ERR! not ok 
+2026-12-01T07:26:23.1903127Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: Failed to build optional crypto binding
+2026-12-01T07:26:23.1966054Z .../.pnpm/ssh2@1.17.0/node_modules/ssh2 install: Done
+2026-12-01T07:26:23.3041122Z 
+2026-12-01T07:26:23.3041562Z dependencies:
+2026-12-01T07:26:23.3041782Z + react 19.3.1
+2026-12-01T07:26:23.3041949Z + react-dom 19.3.1
+2026-12-01T07:26:23.3042109Z + ssh2 1.17.0
+2026-12-01T07:26:23.3042204Z 
+2026-12-01T07:26:23.3105457Z Done in 59.6s using pnpm v9.15.9
